@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+device/device.crt
+device/device.key
+device/pairing_qr.png
+/*.log
+.venv/
+venv/
+node_modules/
