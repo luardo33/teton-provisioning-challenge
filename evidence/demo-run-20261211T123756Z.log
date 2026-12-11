@@ -1,0 +1,200 @@
+=== Teton provisioning demo (simulate mode) ===
+Started: 2026-12-11T12:37:56+00:00
+
+--- Generating a fresh self-signed TLS cert for this run ---
+Wrote device.crt and device.key
+
+--- Starting device server (simulate mode, no real nmcli/hostapd calls) ---
+2026-12-11 13:37:57,051 INFO teton.network_manager: Starting temporary AP ssid=Teton-Setup-38bca047 on interface=wlan0
+2026-12-11 13:37:57,052 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-provisioning-ap
+2026-12-11 13:37:57,052 INFO teton.network_manager: [SIMULATE] would run: nmcli device wifi hotspot ifname wlan0 con-name teton-provisioning-ap ssid Teton-Setup-38bca047 password zkfP34dKxm7X
+2026-12-11 13:37:57,052 INFO teton.session: Session teton-38bca047 ready, waiting for configurator
+
+Teton Device setup
+-------------------
+1. On your phone or laptop, join Wi-Fi network: Teton-Setup-38bca047
+   Password: zkfP34dKxm7X
+2. Open a browser and go to: https://192.168.4.1:8443
+3. Confirm the key shown in the browser matches: AA48-A8AA-8B79-BCFF
+4. Enter your facility's Wi-Fi name and password when asked.
+
+                                                                     
+                                                                     
+    █▀▀▀▀▀█  ███▄██▄▀█▄█▀▄ ▀█▄▄▄█▀▄  ▄▄▀▀▄▄▀▀█▀▄▄ ▄█▄▄ ██ █▀▀▀▀▀█    
+    █ ███ █ █▀▄█▄▀▄▄▄▄██ █ ▄██▀ █ ▀█▄█▄▀▄█▀█▀ ▄█▀██▄▄▄█▀█ █ ███ █    
+    █ ▀▀▀ █ █ ▀█▄█▄▄▄█ ██ ▄▄██▀██▀▀▀█▄ ▀█▄▄ █ ▀ ▄█▄ ▄██▀  █ ▀▀▀ █    
+    ▀▀▀▀▀▀▀ █ ▀ █ ▀ █▄█ ▀ ▀ ▀ █▄█ ▀ █▄▀▄▀▄█ █ █▄█ ▀▄▀ ▀ ▀ ▀▀▀▀▀▀▀    
+    █▄▀██▀▀ ▄█   ▄▄ ▄ ▄██▄▀███ ▄█▀▀█▀▄ █▀ ▀   █    ▄▀▄▀  ▄█▀▀█▀▄     
+    ▄▀ █ █▀  ▀█▄▀▄ ▀ ████▀▀▀▄▄▄▄▀ ▄▀▄ ▀ ▀ ▀█▄▄▄▀▄▄▄ ▀▄▀ █ ▄▀▄▀▀▄█    
+    ▀▄ ▀▄▄▀▀▄ ███▀█▄▀▀█▄▄▀▀ ▀ ▄▀  ▄▄▄ ▀█▀▄  ▄▀▄ ▄▀ █▀█  ▀ █ ▄▀█▀     
+     ▄▄█▄ ▀█ █▄█▀▄▀▀▀ ▀█▄▀█▀  ▄▀▀▀█ ▄▀▀ ██▄▄█▄▄▄█▀█▄▀█▀█▀  ▄█▄  ▀    
+    ▀▀▀▀▄ ▀▄▀█▄  ▀▄▄   █▄▄ ██▀▄▄█▀ ███▀██▀▀▀ ▄█  █  ▀▄▀▀▀ ▄▀▄██▄     
+     ▀ ▀ █▀ ▀█▄▄▄█▀ ▀▄▀ █▀█▄▄▄   ▄█ ▄▄▀█ ▀▀▀▄▀▄▀ ██▄▀ █▄▀ ▄▄▄▄▀██    
+    █▀▀▀ ▀▀█   ▀▄██▄▀▀██▄ ▀  ▄ █ ▄  ▄  ▀██▀▄ ▄█▀▄▀▀▄██ █▀▄█ ▄█▀▄▀    
+     █▀▀█▄▀ ▀▀ ▀▀ ▄▀ ▄▀  ▀ ▀ ▄▄▄ ▄  ▄█▀▄ ▀▄▄▄▄▀▀▄█ █▀ ▄█ ▀▄ ▄█ ▄▀    
+    ▄▄▄█▀█▀▀▀▀███▄█▀██▄▄ ▀▀▀██▄▄  █▄▄ ▀ ▀▄ █▄██▀▄█ ███ ▀▀ █  ▀▀▀▀    
+    █▀▄▀▀▄▀▄▄▄▄▀▄ ▀▄███  ▀▄▀█  ▀▀ █▀▄█ █ ▄▄██ █▄▄▀██▀█ ▄██ ██ ▀██    
+    █ ▀▄█▀▀▀█▀▄▄ ▄▀ █ ▀██▀▀█▄▄▄ █▀▀▀██ █▀▀ ▄▄▄▄   ▀▄█▄ ▄█▀▀▀█▄▄▀▀    
+      ▀▀█ ▀ █▄▀ ▄  █ █▄ ▀▀█   ▄▄█ ▀ █ █ ▀███▄▀▄▄▄█▀▀ ▄▀▄█ ▀ █ ▀▀█    
+     ▄ ▀█▀▀█▀ ▄██▄█▄▀▀ █ ▀ █▄ ▄ ▀▀▀▀▀ ▀▀▀█▀▄  ▄ ▄▀▀██▄ ▀██▀█▀█▀▄     
+    ▀█▄█ ▀▀  ▄▀▀▄▀█▀▄▄▀  █  ▄ ██▄ █▀▀▄█ ▀▀▀▄ ▄▄▄▄█▀  █▀▀█▀▀█ █▀ ▀    
+       ▀██▀▀▀█▄▀▄█▀▀▀▄█▀▄▄█▄█▀▄▀▄ ▀  █ ▄█▀   ▄█▄ █▀ ██ ██ ▀▀▀█▀▄▀    
+    ▄█▀█▄▄▀▀ ▀  ██   ███▀▀▄▄█▀█▀    ▀▀▀▄ ▀█▀ ▀▄▄▄ ▀ ██████▀ ▀▀▀▀▄    
+    █▄▄▄ █▀▄▄▀▀██▄▀ █▀▀▄███▄▀▀▀ █▄▀▄ ▀▀ ▀▀ ▄ ▀█▄▄ ▀▀▀█ ██ █ ▀▄▀ ▀    
+    ██▀  ▄▀▄▀ ▄  ▄ ▀▄ ▄▀▄▄ ▄ ▄▄█▀ ▀ ▀▀▀ ▀▀▀ ▄▀▄▀▄█▀█▀██   ▀  ▀▀▀█    
+    ▀▄ ▀ ▀▀▀ ▀▄███ ▄█▄█ ▀▄▀█▄▀▄█▄▀█▄ ▀▀ ▀ ▀▀▄▀█  ▀▀█▀█▀█▄██ ▀▄▄▄     
+    ▄█▄ ▄█▀▀ ▀ ▄▀█▄ ▀▀ ▀██▄██▄▄ ▄▄█ ▀▀ ▄▀▀▀█▄█▄▄▄█▄▀ ▄▀ ▄▀▀▀▄█ ▀█    
+    █ ▀▀  ▀▀ ▄▀▄▀█▄▄▀▄▀▄▀▄▄ ▄▄▄▄█▄██▀█ ██▀▀█ ▄█▄    ██ ▀ ▄█ ▀▀▀▄▀    
+    ▄▄█▀█▀▀▄▄ ▄▀▄▄  █▀▀▀▄▄  █▀▀▀  ▀ ▀▄▀ ▀▀▀▀▄▄  ▄█▀ ▀█▀▀▀ ▀ ▀  █▀    
+    ▀▀▀▀  ▀▀█▀█ █▀▀█ █▄█ █▄▄▄ ▄▀█▀▀▀█▀▀▀█▄    █   ▀▀▀█ ██▀▀▀█ █      
+    █▀▀▀▀▀█ ▄█ ▀ █ ▄▄▀█▀▀█▀▄█▀ ▄█ ▀ █▀█▄  █▄  ▄▀ ███▀▀▀▄█ ▀ ██  █    
+    █ ███ █ ██  ▀▄█▀  ▄█▄█ ▄▄█ █▀██▀██▀▄▀▀ ▄ ▄██ █▀▀▀▄▀███▀▀█▀▀▀█    
+    █ ▀▀▀ █ ▀▄ ▀▄█▀▄▀██▄▀▀█▀▀▄ ▀█ ▄█▄ ▀█▀█▀█▀▀ ▄▄█▀▀▀█  ▄ ▄▀ █▀ █    
+    ▀▀▀▀▀▀▀ ▀▀▀▀▀▀▀▀ ▀▀▀▀▀▀▀▀        ▀▀▀▀▀   ▀▀▀   ▀▀  ▀   ▀ ▀▀▀▀    
+                                                                     
+                                                                     
+
+(Scanning the QR code does steps 1-3 automatically on most phones.)
+
+QR code also saved to pairing_qr.png
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-11 13:37:57,151 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on https://127.0.0.1:8443
+ * Running on https://192.0.2.2:8443
+2026-12-11 13:37:57,151 INFO werkzeug: [33mPress CTRL+C to quit[0m
+Device server pid=699
+
+--- Run 1: configurator = Node.js running the real browser app.js logic ---
+[configurator] GET https://127.0.0.1:8443/api/pair
+(node:701) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification.
+(Use `node --trace-warnings ...` to show where the warning was created)
+2026-12-11 13:37:58,834 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:37:58] "GET /api/pair HTTP/1.1" 200 -
+[configurator] device says its fingerprint is: AA48-A8AA-8B79-BCFF
+[configurator] (technician visually confirms this matches the device screen)
+[configurator] encrypted envelope (this is what crosses the air): {
+  nonce: 'akiqzZV_n9OYfisU',
+  ciphertext: 'Nm4cxMqCet5YJJYnQj3pHcgO62EVwzKU7-_hMqITcJLCRcljOZaaqAfw4I-HGtAaQl0Xza5EC5k3MR1KJezShxKZmjynPstB6ao9'
+}
+[configurator] POST https://127.0.0.1:8443/api/provision
+2026-12-11 13:37:58,911 INFO teton.session: Credentials received for target ssid=HospitalWing-Main
+2026-12-11 13:37:58,911 INFO teton.network_manager: Stopping temporary AP
+2026-12-11 13:37:58,911 INFO teton.network_manager: [SIMULATE] would run: nmcli connection down teton-provisioning-ap
+2026-12-11 13:37:58,911 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-provisioning-ap
+2026-12-11 13:37:58,911 INFO teton.network_manager: Joining target network ssid=HospitalWing-Main on interface=wlan0
+2026-12-11 13:37:58,911 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-target-network
+2026-12-11 13:37:58,911 INFO teton.network_manager: [SIMULATE] would run: nmcli device wifi connect HospitalWing-Main password S3cur3-Demo-Pass! ifname wlan0 name teton-target-network
+2026-12-11 13:37:59,111 INFO teton.session: Connected to HospitalWing-Main, ip=192.0.2.42
+2026-12-11 13:37:59,112 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:37:59] "POST /api/provision HTTP/1.1" 200 -
+[configurator] provision response: { ip: '192.0.2.42', status: 'connected' }
+2026-12-11 13:37:59,119 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:37:59] "GET /api/status HTTP/1.1" 200 -
+[configurator] status poll: {
+  device_id: 'teton-38bca047',
+  error: null,
+  ip: '192.0.2.42',
+  state: 'connected'
+}
+
+--- Restarting device for a second clean run ---
+2026-12-11 13:37:59,437 INFO teton.network_manager: Starting temporary AP ssid=Teton-Setup-8bbb6d0f on interface=wlan0
+2026-12-11 13:37:59,437 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-provisioning-ap
+2026-12-11 13:37:59,437 INFO teton.network_manager: [SIMULATE] would run: nmcli device wifi hotspot ifname wlan0 con-name teton-provisioning-ap ssid Teton-Setup-8bbb6d0f password WKr6JCggP2VN
+2026-12-11 13:37:59,437 INFO teton.session: Session teton-8bbb6d0f ready, waiting for configurator
+
+Teton Device setup
+-------------------
+1. On your phone or laptop, join Wi-Fi network: Teton-Setup-8bbb6d0f
+   Password: WKr6JCggP2VN
+2. Open a browser and go to: https://192.168.4.1:8443
+3. Confirm the key shown in the browser matches: 6250-1965-9258-849C
+4. Enter your facility's Wi-Fi name and password when asked.
+
+                                                                     
+                                                                     
+    █▀▀▀▀▀█ ▄  ▄▀ ▄▀ █▀▄▀█   ██ ▄ ▄▀▀ ███▄█   ▀▄ ▄█ ▀█ ██ █▀▀▀▀▀█    
+    █ ███ █ █ █▀ ▄▄▀▀██▄    ▀██▄▀ ▀█ ▀█▀▄██▀█ ███▀▀▄▄▄█▀█ █ ███ █    
+    █ ▀▀▀ █  ▄▄██▄▄ ▀ ▄███▄█ ▀▀▀█▀▀▀██▄▀█▄▄▄█ ▀ ▄▀▄ ▄██▀  █ ▀▀▀ █    
+    ▀▀▀▀▀▀▀ █▄█ ▀▄▀▄▀ █ ▀ █ █ █ █ ▀ █▄▀▄▀▄█▄█ █ █▄▀ ▀ ▀▄▀ ▀▀▀▀▀▀▀    
+    █   ▄ ▀ ▀  ▄ ▀  ▀█  █ ██▄▄ ██▀▀█▀███▀ █▄▄ █▀▄▄▄▀█▄█████ ▄▀██▄    
+    █ ██ ▄▀ ▄ █▄█▄▄ ▀ █▀█▄▀ ▄▄▄ ▀ ▄▄ █▀▄▀ ▀▀▄▄▄ ▄    ▄▀██ ▄▀▄█▀▀▀    
+    ▄██ ▄▄▀ ▄▀  ▄ ██ ▄▄██▄▄ █▀██▀▀▄█▄▄ ▀▀█▀▄█▀▄▀██ ▄▀▄▀▄ ▀█▀██▄▀▀    
+    █ █ █ ▀▄█▀█▀█▄█▀█▄  █▄▀ ▄▄ ▄█▀█  ██▄▀█  ▀▄▄▄▀█▀▄▀██▀█  ▄▀ ▄ ▀    
+    ▄ ▄ ▄█▀█▀██▀  ██▄██▀▀▄▀██▄▄ ██▄██▀▀▄█▀▀█ ▄█▄ ▀  ▀▄▀█▀ ▄▀▄▀█▄     
+    ▀▀█  █▀▀▀▀▀ ▄█ ██▀█▄▀▄█ ▄█▀▄▀▄▄▀█▄ ▄▄ ▄▄▀▄ ▄██ █▀▀▄  ▀▄██  ▄█    
+    █▀▀▄▀▄▀▄▀▀▄█▀██▄▀█    ▀▄▄▄▄▀▄▄▀  █▄▀▀▄▄ ▄▄█▄▄█▄▀███▀█▄█  ▀█▄▀    
+     ██ █ ▀██▄  ▄ █▄▄▀▀ ▀ █▄▀▄▄  ▄  ▄▄ █▀ ▄▀█▄▀ ▄  ▄▀▀▄▀ ▀▄ ▄▀ ▄▀    
+    █▀ ▀ ▄▀▄▄ █▄  ██▀▀▄ ▄█▀ █▄█ ▀▀███▀▀▀▀ ▀▀█ █ █▀▀▄█▄▀█ ▀█▀▀█  ▀    
+    ▄ ███ ▀ █  ▄▀ ▀ ▄██ ▄▀ ▀█▀  █ █▀ ▄██ █▀▀▀▀▄▄ █▀█▀█▄ ▀█ █▀████    
+    ▄████▀▀▀█▀▄███ ▀▄███▄▄█▄▄▀ ▄█▀▀▀█▀ █▀▀  ▄▄▄  ▄▀▄█▄ ██▀▀▀█▀▄█▀    
+     ▄█▀█ ▀ █▀█ ▄ ▄██  ▄ ▀█ █▀█ █ ▀ █▄▄▀▀▄▄▀█ ▄▄█▀   █  █ ▀ █▄ ▀█    
+    ▀ █▄██▀▀█ ▀█▄▄█ ▄▄ █▀▄▄█▄  ▄█▀▀▀█▄█▀▀██ ▄ ▄  ████▄▄▀██▀██▀█▄▀    
+    █▄███▄▀▀▄ ▀█▄█▀▀▀▀ ▄▄▄  ▄▄ ▀▄ █▄  █ ▀▀▀▄▄▄▄▄▄▀▀  █▀██▀▀█ ▀▀ ▀    
+     ▄ █▀▄▀ █▀▀▄▄ ▄▄▄▀▀█ ▀▀█▄██▀█▀▀█▀▀▀▀█ ▀▀███▀█▀ ▀█▄▀▀▄▀▀  ▀ █▀    
+     ▀███▄▀▀█ █ ▄█▀██▀█▄█▄▀█▄▀▀█▀   █▀█▄▄█▀▄▄█▄▄  ▀▄███▀▀█▀ ███▀▄    
+    ▀█ █ █▀▀█ ▀▀ █▀ ▀▄█▀  ▄▄▀▀▀██▄▀▄ ▄ ▀▀█ ▄▄▄▄█▄▀▀███▀▀█ █ ▀ ▀▄▀    
+    ▀▀▀  █▀▀▄▀ █▄ ▀▀▀▀▀ ▄ ██ ██▀ ▀ ▀ ▀▄   ▀██▀█▀█  █▀██▄▀▀▀▀▀█ ▄▀    
+    ▀█▄▄▄▄▀  ▄ ▀▀█▀▄▄ █▄▄▀█▀▄▀ ▀ ██▄▄▄▄ ▀ ██ ▀█ ▄▀██▀██▀ ██ █▄ █▀    
+    █▀ ▀▄ ▀ █▀▀  ▄▀██▄▄██▀ █  █▄▄▄█ ▀▀ ▄▀▀█▀▄█▄ ▄ █▀ ▄▀▄▄▀▀▀▄▀▀▀█    
+    ▀▄▀▄▄▀▀▄█ █  ▀█▀█ ▄▄█▄ ▀▄ ▀ ████ █▀▄██▀▀▀██ █▄▀▀█▄▀█▀██▀ █ ██    
+    ▄▄█▀█▀▀▄██ ▄▄▄█▄█ ▀▀ ▄▀ █▀██▄ ▀ █▀█ ▀ ██ ▄ ▀ ▀█ ▀███▀ ▀ █▄▄█▀    
+    ▀▀▀▀  ▀ ▄ ▄█ ▀   ▄▄█  ▀▄▄ ▄▄█▀▀▀██▀▀▀▄ ▄  █  ▀▀▀▀█ ▀█▀▀▀█▄█▀▀    
+    █▀▀▀▀▀█   ▀▄▄▀▀  ▄▀▄    ▄▀▀ █ ▀ ██▄█▀▀▄▄█▀▄▄█ ▄▄▀   █ ▀ █▀▀▀█    
+    █ ███ █  ▀▀▄█ ▀▄▄▄▀▄ ▀ ▄▄█▄▀████▀▀█▄█▀▄█▄▄█  ▀█▀▀▄█▀▀█▀▀▀██▀█    
+    █ ▀▀▀ █  ██▄ ▀▄▀▀▀  ▀█▄▀▀▄ █▀ ▄▄▄▄█▀██▀██▀ █▄▀▀▀▀▀▄▄▄ ▄▀ ▀▀ █    
+    ▀▀▀▀▀▀▀ ▀▀▀   ▀▀▀▀ ▀ ▀▀ ▀▀▀ ▀▀  ▀▀  ▀  ▀▀   ▀▀▀ ▀  ▀▀▀  ▀▀  ▀    
+                                                                     
+                                                                     
+
+(Scanning the QR code does steps 1-3 automatically on most phones.)
+
+QR code also saved to pairing_qr.png
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-11 13:37:59,494 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on https://127.0.0.1:8443
+ * Running on https://192.0.2.2:8443
+2026-12-11 13:37:59,495 INFO werkzeug: [33mPress CTRL+C to quit[0m
+--- Run 2: configurator = Python CLI (configurator_cli.py) ---
+[configurator] contacting device at https://127.0.0.1:8443 ...
+2026-12-11 13:38:01,382 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:38:01] "GET /api/pair HTTP/1.1" 200 -
+[configurator] device fingerprint: 6250-1965-9258-849C
+[configurator] sending encrypted credentials ...
+2026-12-11 13:38:01,415 INFO teton.session: Credentials received for target ssid=HospitalWing-Main
+2026-12-11 13:38:01,415 INFO teton.network_manager: Stopping temporary AP
+2026-12-11 13:38:01,415 INFO teton.network_manager: [SIMULATE] would run: nmcli connection down teton-provisioning-ap
+2026-12-11 13:38:01,415 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-provisioning-ap
+2026-12-11 13:38:01,415 INFO teton.network_manager: Joining target network ssid=HospitalWing-Main on interface=wlan0
+2026-12-11 13:38:01,415 INFO teton.network_manager: [SIMULATE] would run: nmcli connection delete teton-target-network
+2026-12-11 13:38:01,415 INFO teton.network_manager: [SIMULATE] would run: nmcli device wifi connect HospitalWing-Main password S3cur3-Demo-Pass! ifname wlan0 name teton-target-network
+2026-12-11 13:38:01,615 INFO teton.session: Connected to HospitalWing-Main, ip=192.0.2.42
+2026-12-11 13:38:01,616 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:38:01] "POST /api/provision HTTP/1.1" 200 -
+[configurator] waiting for the device to join the network ...
+2026-12-11 13:38:01,628 INFO werkzeug: 127.0.0.1 - - [11/Dec/2026 13:38:01] "GET /api/status HTTP/1.1" 200 -
+[configurator] SUCCESS. Device is on the network at 192.0.2.42
+
+--- Running the automated test suite (crypto + session state machine) ---
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0 -- /usr/local/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/claude/teton-provisioning
+plugins: anyio-4.15.1, platformdirs-4.13.5
+collecting ... collected 10 items
+
+tests/test_crypto.py::test_ecdh_roundtrip_matches_on_both_sides PASSED   [ 10%]
+tests/test_crypto.py::test_encrypt_decrypt_roundtrip PASSED              [ 20%]
+tests/test_crypto.py::test_ciphertext_never_contains_plaintext_password PASSED [ 30%]
+tests/test_crypto.py::test_tampered_ciphertext_is_rejected PASSED        [ 40%]
+tests/test_crypto.py::test_wrong_session_key_cannot_decrypt PASSED       [ 50%]
+tests/test_crypto.py::test_fingerprint_is_stable_and_differs_per_key PASSED [ 60%]
+tests/test_session.py::test_full_provisioning_flow_simulated PASSED      [ 70%]
+tests/test_session.py::test_receiving_credentials_before_start_raises PASSED [ 80%]
+tests/test_session.py::test_garbled_envelope_moves_session_to_failed PASSED [ 90%]
+tests/test_session.py::test_pairing_response_never_exposes_private_key PASSED [100%]
+
+============================== 10 passed in 0.31s ==============================
+
+=== Demo complete ===
+Finished: 2026-12-11T12:38:02+00:00
+Transcript saved to: /home/claude/teton-provisioning/evidence/demo-run-20261211T123756Z.log

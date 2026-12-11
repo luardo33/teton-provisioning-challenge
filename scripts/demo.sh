@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#
+# demo.sh — runs the full provisioning flow end to end in simulate mode,
+# with no real Wi-Fi hardware required, and saves the transcript as
+# evidence under evidence/.
+#
+# This exercises the real device server (device/app.py), the real crypto
+# code used by both sides, and both configurator implementations (the
+# Node.js simulation of the actual browser app.js, and the Python CLI).
+# The only thing simulated is the nmcli/hostapd calls themselves
+# (device/network_manager.py --simulate), because this sandbox has no
+# Wi-Fi radio. On real Ubuntu hardware, run with TETON_SIMULATE=0 instead
+# (see README.md).
+#
+# Usage: ./scripts/demo.sh
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+EVIDENCE_DIR="$ROOT_DIR/evidence"
+mkdir -p "$EVIDENCE_DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+TRANSCRIPT="$EVIDENCE_DIR/demo-run-$STAMP.log"
+
+exec > >(tee "$TRANSCRIPT") 2>&1
+
+echo "=== Teton provisioning demo (simulate mode) ==="
+echo "Started: $(date -u --iso-8601=seconds)"
+echo
+
+echo "--- Generating a fresh self-signed TLS cert for this run ---"
+(cd device && python3 gen_cert.py)
+echo
+
+echo "--- Starting device server (simulate mode, no real nmcli/hostapd calls) ---"
+export TETON_SIMULATE=1
+export TETON_WIFI_INTERFACE=wlan0
+(cd device && python3 app.py) &
+SERVER_PID=$!
+trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+sleep 2
+echo "Device server pid=$SERVER_PID"
+echo
+
+echo "--- Run 1: configurator = Node.js running the real browser app.js logic ---"
+NODE_TLS_REJECT_UNAUTHORIZED=0 node scripts/node_configurator_sim.js \
+    https://127.0.0.1:8443 "HospitalWing-Main" "S3cur3-Demo-Pass!"
+echo
+
+echo "--- Restarting device for a second clean run ---"
+kill $SERVER_PID
+wait $SERVER_PID 2>/dev/null || true
+(cd device && python3 app.py) &
+SERVER_PID=$!
+trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+sleep 2
+
+echo "--- Run 2: configurator = Python CLI (configurator_cli.py) ---"
+python3 configurator_cli/configurator_cli.py \
+    --url https://127.0.0.1:8443 \
+    --ssid "HospitalWing-Main" \
+    --wifi-password "S3cur3-Demo-Pass!" \
+    --insecure --yes
+echo
+
+echo "--- Running the automated test suite (crypto + session state machine) ---"
+python3 -m pytest tests/ -v
+echo
+
+kill $SERVER_PID 2>/dev/null || true
+trap - EXIT
+
+echo "=== Demo complete ==="
+echo "Finished: $(date -u --iso-8601=seconds)"
+echo "Transcript saved to: $TRANSCRIPT"

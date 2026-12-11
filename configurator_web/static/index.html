@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Teton Device Setup</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="card">
+    <h1>Connect this device to Wi-Fi</h1>
+
+    <section id="step-verify">
+      <p class="label">Security check</p>
+      <p>Confirm this code matches the one shown on the device screen:</p>
+      <p class="fingerprint" id="fingerprint">loading...</p>
+      <label class="checkbox">
+        <input type="checkbox" id="confirm-match" />
+        It matches
+      </label>
+    </section>
+
+    <section id="step-form">
+      <p class="label">Facility Wi-Fi</p>
+      <form id="wifi-form">
+        <label for="ssid">Network name (SSID)</label>
+        <input type="text" id="ssid" name="ssid" autocomplete="off" required />
+
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="off" required />
+
+        <button type="submit" id="submit-btn" disabled>Connect device</button>
+      </form>
+    </section>
+
+    <section id="step-status" class="hidden">
+      <p id="status-text">Connecting...</p>
+    </section>
+  </main>
+
+  <script src="vendor/nacl-fast.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

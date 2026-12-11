@@ -1,0 +1,155 @@
+/*
+ * app.js — the configurator application.
+ *
+ * Runs entirely in the technician's browser (phone or laptop), served
+ * locally by the device over its temporary access point. No CDN, no
+ * external network calls: nacl-fast.min.js is vendored locally so this
+ * works with zero internet access, as required.
+ *
+ * Crypto split:
+ *   - X25519 scalar multiplication: done with tweetnacl (nacl.scalarMult),
+ *     because browser support for X25519 inside native WebCrypto is
+ *     inconsistent across browsers/versions.
+ *   - HKDF-SHA256 and AES-256-GCM: done with the browser's native
+ *     SubtleCrypto, which has solid, consistent support for both and is
+ *     wire-compatible with Python's `cryptography` library used on the
+ *     device side (same RFC 5869 HKDF, same AES-GCM ciphertext||tag
+ *     framing).
+ */
+
+const HKDF_INFO = new TextEncoder().encode("teton-provisioning-v1");
+
+function b64urlEncode(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function b64urlDecode(str) {
+  let s = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function deriveSessionKey(sharedSecretBytes) {
+  // Matches device/crypto_utils.py derive_session_key(): HKDF-SHA256,
+  // salt = 32 zero bytes (the RFC 5869 default used when no salt is
+  // supplied), info = "teton-provisioning-v1", 32-byte output.
+  const ikm = await crypto.subtle.importKey(
+    "raw",
+    sharedSecretBytes,
+    "HKDF",
+    false,
+    ["deriveBits"]
+  );
+  const zeroSalt = new Uint8Array(32); // all zeros, matches the Python default
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: zeroSalt, info: HKDF_INFO },
+    ikm,
+    256
+  );
+  return crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+async function encryptPayload(aesKey, obj) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(obj));
+  const ciphertextBuf = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, tagLength: 128 },
+    aesKey,
+    plaintext
+  );
+  return {
+    nonce: b64urlEncode(nonce),
+    ciphertext: b64urlEncode(new Uint8Array(ciphertextBuf)),
+  };
+}
+
+// -- app state ---------------------------------------------------------
+
+let devicePublicKeyBytes = null;
+let configuratorPrivateKey = null;
+let configuratorPublicKeyBytes = null;
+
+const fingerprintEl = document.getElementById("fingerprint");
+const confirmCheckbox = document.getElementById("confirm-match");
+const submitBtn = document.getElementById("submit-btn");
+const form = document.getElementById("wifi-form");
+const statusSection = document.getElementById("step-status");
+const statusText = document.getElementById("status-text");
+
+confirmCheckbox.addEventListener("change", () => {
+  submitBtn.disabled = !confirmCheckbox.checked;
+});
+
+async function init() {
+  const res = await fetch("/api/pair");
+  const data = await res.json();
+  fingerprintEl.textContent = data.pubkey_fp;
+  devicePublicKeyBytes = b64urlDecode(data.pubkey);
+
+  configuratorPrivateKey = crypto.getRandomValues(new Uint8Array(32));
+  configuratorPublicKeyBytes = nacl.scalarMult.base(configuratorPrivateKey);
+}
+
+async function pollStatus() {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    if (data.state === "connected") {
+      statusText.textContent = `Connected. Device IP: ${data.ip}`;
+      statusText.className = "ok";
+      return;
+    }
+    if (data.state === "failed") {
+      statusText.textContent = data.error || "Connection failed. Check the password and try again.";
+      statusText.className = "error";
+      return;
+    }
+  }
+  statusText.textContent = "Still working, this is taking longer than expected.";
+}
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  submitBtn.disabled = true;
+
+  const ssid = document.getElementById("ssid").value;
+  const password = document.getElementById("password").value;
+
+  const sharedSecret = nacl.scalarMult(configuratorPrivateKey, devicePublicKeyBytes);
+  const aesKey = await deriveSessionKey(sharedSecret);
+  const envelope = await encryptPayload(aesKey, { ssid, password });
+
+  statusSection.classList.remove("hidden");
+  statusText.textContent = "Sending credentials...";
+  statusText.className = "";
+
+  const res = await fetch("/api/provision", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      configurator_pubkey: b64urlEncode(configuratorPublicKeyBytes),
+      envelope,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    statusText.textContent = err.error || "Could not reach the device.";
+    statusText.className = "error";
+    return;
+  }
+
+  statusText.textContent = "Connecting the device to your Wi-Fi...";
+  await pollStatus();
+});
+
+init().catch((err) => {
+  fingerprintEl.textContent = "Could not load device info";
+  console.error(err);
+});
