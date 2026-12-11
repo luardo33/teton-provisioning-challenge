@@ -1,0 +1,105 @@
+# CLAUDE.md
+
+Context for any Claude Code session working in this repository. Keep this
+file short: every line here should change how an agent acts, otherwise it
+belongs in `docs/ARCHITECTURE.md` or `README.md` instead.
+
+## What this is
+
+A Wi-Fi provisioning flow for a Teton Device: a temporary Wi-Fi access
+point + a browser/CLI configurator, with X25519 + AES-256-GCM
+application-layer encryption on top of WPA2. Full design rationale is in
+`docs/ARCHITECTURE.md`, do not duplicate it here.
+
+## Current status
+
+- Protocol logic, crypto, HTTP server, browser app, and CLI configurator:
+  built and tested (`TETON_SIMULATE=1`, the default). 10/10 tests passing.
+- Real hardware (actually creating a Wi-Fi AP and joining a real network
+  with `nmcli`): **not yet verified**. Needs a Wi-Fi adapter with AP-mode
+  support, either a native Ubuntu install or a VM with that adapter
+  passed through directly (not bridged/NAT). See README.md "Hardware
+  requirements."
+- Do not mark the real-hardware step as done until it has actually been
+  run on real hardware with `TETON_SIMULATE=0` and verified with
+  `nmcli connection show --active`.
+
+## Commands
+
+```bash
+pip install --break-system-packages -r requirements.txt
+
+# Simulated end-to-end run, no Wi-Fi hardware needed, saves evidence/:
+./scripts/demo.sh
+
+# Tests only:
+python3 -m pytest tests/ -v
+
+# Real device run (needs real hardware, see README.md):
+cd device && python3 gen_cert.py
+sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<iface> python3 app.py
+```
+
+## Conventions
+
+- All crypto lives in `device/crypto_utils.py` only. Do not inline
+  ECDH/AES-GCM logic anywhere else, including in the browser JS — the
+  browser side intentionally mirrors this module's primitives exactly
+  (X25519 via tweetnacl, HKDF + AES-GCM via native WebCrypto) so the two
+  stay wire-compatible. If you change one side's crypto parameters
+  (HKDF info string, AES tag length, nonce size), change the other side
+  in the same commit.
+- Real I/O that needs actual Wi-Fi hardware goes through
+  `device/network_manager.py`'s `NetworkManager` class, which has a
+  `simulate` flag. Never call `nmcli` directly from anywhere else; new
+  hardware operations should be added as methods there, with a simulated
+  branch, so the test suite keeps working without hardware.
+- `device/provisioning_session.py` is the one place the state machine
+  lives. Both `device/app.py` (Flask) and `tests/test_session.py` drive
+  it the same way — do not duplicate state-machine logic into the Flask
+  route handlers.
+
+## Quality gates (read before changing crypto, auth, or state-machine code)
+
+Per Robert C. Martin's current public position on agentic coding
+(2026): review by automated gate, not necessarily line-by-line, but the
+gate has to actually exist and actually run. These are this repo's
+gates. A change that doesn't pass all of them is not done, regardless
+of how it looks:
+
+1. `python3 -m pytest tests/ -v` passes, 100%, no skips added to make it
+   pass.
+2. These specific tests must keep existing and must keep failing on
+   broken input — they are the actual security guarantees of this
+   project, not incidental coverage:
+   - `test_tampered_ciphertext_is_rejected`
+   - `test_wrong_session_key_cannot_decrypt`
+   - `test_ciphertext_never_contains_plaintext_password`
+   If you find yourself wanting to loosen or delete one of these to make
+   a change pass, the change is wrong, not the test.
+3. No real Wi-Fi password, API key, or token ever appears in a commit,
+   in `evidence/`, or in a log file. Only the literal strings already
+   used for demos (`HospitalWing-Main`, `S3cur3-...-Pass!`-style
+   placeholders) are allowed in committed examples.
+4. The fingerprint-confirmation step (human compares the code shown on
+   the configurator to the one on the device) is the only defense
+   against a rogue access point in this design. Do not add a "skip
+   verification" path outside of `--yes`/test harnesses, and never wire
+   `--yes` into the real browser flow.
+5. `device/gen_cert.py` output (`device.crt`, `device.key`) and
+   `device/pairing_qr.png` must never be committed — they're
+   regenerated per run and are already in `.gitignore`. If you add
+   another generated secret/artifact file, add it to `.gitignore` in the
+   same commit.
+
+## Known gaps, intentionally left for later
+
+- `nmcli device wifi connect ... password ...` passes the password as a
+  process argument, briefly visible via `/proc/<pid>/cmdline` on the
+  device itself. Documented in `docs/ARCHITECTURE.md` section 3. The fix
+  (write a NetworkManager connection profile file with `0600` perms
+  instead) is a real improvement, not a nice-to-have, before any
+  production fleet use.
+- No fleet-level audit/reporting (status callback to Smith). Scaling
+  notes are in `docs/ARCHITECTURE.md` section 6; don't build this
+  speculatively until it's actually needed.
