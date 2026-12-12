@@ -8,3 +8,4 @@ device/pairing_qr.png
 .venv/
 venv/
 node_modules/
+*.deb
