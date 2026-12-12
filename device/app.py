@@ -7,6 +7,7 @@ HTTPS server the device runs on its temporary access point. Serves:
   GET  /api/pair          -> device's public key + fingerprint
   POST /api/provision     -> receive encrypted credentials, trigger connect
   GET  /api/status        -> poll connection status
+  GET  /api/debug/pin     -> simulate mode only, see note below
 
 Everything here is served over HTTPS with a self-signed certificate that
 is generated fresh per device on first run (see gen_cert.py) and whose
@@ -24,6 +25,29 @@ pop-up right after the QR-code Wi-Fi join, pointed at a landing page
 that links across to this HTTPS server. See captive_portal.py for why
 that landing page has to be plain HTTP, and why it does not weaken the
 trust model above.
+
+POST /api/provision is rate-limited per source IP (see
+PROVISION_RATE_LIMIT_MAX_ATTEMPTS below): anyone on the setup AP can
+build a cryptographically valid envelope around made-up credentials
+(the device hands out its public key to anyone who asks, by design),
+so without this, a second device on the AP could keep the session
+cycling through failed attempts indefinitely and crowd out the real
+technician. This does not require trusting IPs for anything else, it
+only slows down one noisy source without touching any other device on
+the same AP.
+
+POST /api/provision also requires a PIN shown only on the device's own
+screen/terminal (see provisioning_session._generate_pin), never served
+by GET /api/pair or any other endpoint. This is what actually closes
+the gap above for someone who never had physical access to the device:
+knowing the public key is not enough. It is not, and cannot be, a
+defense against someone who can see the device's own screen, since
+they read the same PIN a real technician would; see docs/ARCHITECTURE.md.
+
+GET /api/debug/pin exists only in simulate mode, so the automated demo
+and test harness can learn the PIN the way a real technician reads it
+off the screen, without a human present. It is not registered, in any
+form, outside simulate mode.
 """
 
 from __future__ import annotations
@@ -33,6 +57,7 @@ import os
 import ssl
 import sys
 import threading
+import time
 
 from flask import Flask, jsonify, request, send_from_directory
 
@@ -90,8 +115,39 @@ SIMULATE = os.environ.get("TETON_SIMULATE", "1") != "0"
 # bind a privileged port, such as this project's own test suite and
 # scripts/demo.sh.
 CAPTIVE_PORT = int(os.environ.get("TETON_CAPTIVE_PORT", "80"))
+# Anyone connected to the setup AP knows its password by design (it is
+# shown on screen for the technician to read), and GET /api/pair hands
+# out the device's public key to anyone who asks, also by design, so a
+# second device on the AP can build a perfectly valid encrypted envelope
+# around made-up credentials and keep submitting it. Each failure now
+# restarts the AP for a legitimate retry (see provisioning_session.py),
+# which also gives that second device another shot at winning the race
+# against the real technician's next attempt, indefinitely, unless this
+# is bounded somehow. Rate limiting by source IP is that bound: distinct
+# devices on the AP get distinct DHCP-assigned addresses, so this slows
+# down one noisy or malicious device without penalizing anyone else on
+# the same AP, including the real technician on a different IP.
+PROVISION_RATE_LIMIT_MAX_ATTEMPTS = int(os.environ.get("TETON_PROVISION_RATE_LIMIT_MAX", "5"))
+PROVISION_RATE_LIMIT_WINDOW_S = float(os.environ.get("TETON_PROVISION_RATE_LIMIT_WINDOW_S", "300"))
 
 session = ProvisioningSession(interface=INTERFACE, simulate=SIMULATE)
+
+# IP -> list of attempt timestamps, within the current window. Reset only
+# by process restart, deliberately not by a new session.start(): an AP
+# restart after a failed join is exactly the moment a malicious device
+# would try again, so its attempt count must survive that restart.
+_provision_attempts: dict[str, list[float]] = {}
+
+
+def _is_rate_limited(client_ip: str) -> bool:
+    now = time.time()
+    attempts = [t for t in _provision_attempts.get(client_ip, []) if now - t < PROVISION_RATE_LIMIT_WINDOW_S]
+    _provision_attempts[client_ip] = attempts
+    return len(attempts) >= PROVISION_RATE_LIMIT_MAX_ATTEMPTS
+
+
+def _record_provision_attempt(client_ip: str) -> None:
+    _provision_attempts.setdefault(client_ip, []).append(time.time())
 
 
 @app.get("/")
@@ -111,11 +167,27 @@ def api_pair():
 
 @app.post("/api/provision")
 def api_provision():
+    client_ip = request.remote_addr or "unknown"
+    if _is_rate_limited(client_ip):
+        logger.warning("Rate limit exceeded for %s on /api/provision", client_ip)
+        return (
+            jsonify(
+                {
+                    "status": "failed",
+                    "error": "Too many attempts from this address. Wait a few minutes and try again.",
+                }
+            ),
+            429,
+            {"Retry-After": str(int(PROVISION_RATE_LIMIT_WINDOW_S))},
+        )
+    _record_provision_attempt(client_ip)
+
     body = request.get_json(force=True, silent=False)
     configurator_pubkey = body["configurator_pubkey"]
     envelope = body["envelope"]
+    pin = body["pin"]
     try:
-        result = session.receive_credentials(configurator_pubkey, envelope)
+        result = session.receive_credentials(configurator_pubkey, envelope, pin)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Provisioning request failed")
         # Never forward str(exc) to the client: it can repeat internal
@@ -133,6 +205,20 @@ def api_provision():
 @app.get("/api/status")
 def api_status():
     return jsonify(session.status())
+
+
+@app.get("/api/debug/pin")
+def api_debug_pin():
+    """Exists only so the automated demo/test harness, which has no
+    human present, can learn the session PIN the same way a real
+    technician reads it off the device's own screen (see scripts/demo.sh
+    and scripts/node_configurator_sim.js). Disabled outside simulate
+    mode: the PIN's entire purpose is that it never crosses the network,
+    so a real deployment must never serve it here, under any
+    circumstance."""
+    if not SIMULATE:
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"pin": session.pin_for_testing()})
 
 
 def _run_captive_app(captive_app, host: str, port: int) -> None:

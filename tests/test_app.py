@@ -14,8 +14,12 @@ from provisioning_session import ProvisioningSession, State
 def client():
     # app.py keeps a single module-level session; give each test a fresh
     # one instead of sharing state (and leftover session._error) across
-    # tests via the same global instance.
+    # tests via the same global instance. Same reasoning for the rate
+    # limiter's attempt counts: without clearing it, an earlier test's
+    # POSTs from the test client's default IP would count against a
+    # later, unrelated test and could trip the limiter by accident.
     app_module.session = ProvisioningSession(interface="wlan0", simulate=True)
+    app_module._provision_attempts.clear()
     app_module.app.testing = True
     return app_module.app.test_client()
 
@@ -36,6 +40,7 @@ def test_decrypt_failure_does_not_leak_the_raw_exception_to_the_client(client):
         json={
             "configurator_pubkey": configurator_pubkey,
             "envelope": {"nonce": "notbase64!!", "ciphertext": "alsobad"},
+            "pin": session.pin_for_testing(),
         },
     )
 
@@ -59,7 +64,11 @@ def test_out_of_order_request_gets_a_generic_message_not_an_internal_one(client)
 
     resp = client.post(
         "/api/provision",
-        json={"configurator_pubkey": "not-a-real-key", "envelope": {"nonce": "x", "ciphertext": "y"}},
+        json={
+            "configurator_pubkey": "not-a-real-key",
+            "envelope": {"nonce": "x", "ciphertext": "y"},
+            "pin": session.pin_for_testing(),
+        },
     )
 
     assert resp.status_code == 400
@@ -98,3 +107,141 @@ def test_start_captive_portal_is_a_no_op_when_disabled_via_env(monkeypatch, capl
         app_module._start_captive_portal("0.0.0.0", pairing, pairing.server_url)
 
     assert "disabled" in caplog.text.lower()
+
+
+# -- /api/provision rate limiting: a second device on the AP must not be
+# able to lock the real technician out by spamming garbage submissions
+
+
+def _garbage_request():
+    # Deliberately malformed envelope and a PIN essentially guaranteed
+    # to be wrong: the point of these tests is whether the request gets
+    # counted and blocked at all, not what happens after it is accepted,
+    # so it does not need to be a valid encrypted envelope or the real
+    # PIN. This also happens to model the realistic attacker these tests
+    # care about: one that never saw the device's own screen.
+    return {
+        "configurator_pubkey": "not-a-real-key",
+        "envelope": {"nonce": "x", "ciphertext": "y"},
+        "pin": "000000",
+    }
+
+
+def test_provision_is_rate_limited_after_too_many_attempts_from_one_ip(client, monkeypatch):
+    monkeypatch.setattr(app_module, "PROVISION_RATE_LIMIT_MAX_ATTEMPTS", 3)
+    app_module.session.start()
+
+    for _ in range(3):
+        resp = client.post("/api/provision", json=_garbage_request())
+        assert resp.status_code != 429  # the first 3 are each judged on their own merits
+
+    resp = client.post("/api/provision", json=_garbage_request())
+    assert resp.status_code == 429
+    assert "Retry-After" in resp.headers
+    assert "too many attempts" in resp.get_json()["error"].lower()
+
+
+def test_provision_rate_limit_is_tracked_per_ip_not_globally(client, monkeypatch):
+    """A malicious second device on the AP must not be able to lock out
+    the real technician's phone, which has a different DHCP-assigned
+    address on the same access point."""
+    monkeypatch.setattr(app_module, "PROVISION_RATE_LIMIT_MAX_ATTEMPTS", 2)
+    app_module.session.start()
+
+    attacker = {"REMOTE_ADDR": "10.42.0.50"}
+    technician = {"REMOTE_ADDR": "10.42.0.99"}
+
+    for _ in range(2):
+        client.post("/api/provision", json=_garbage_request(), environ_overrides=attacker)
+    attacker_resp = client.post("/api/provision", json=_garbage_request(), environ_overrides=attacker)
+    assert attacker_resp.status_code == 429
+
+    technician_resp = client.post("/api/provision", json=_garbage_request(), environ_overrides=technician)
+    assert technician_resp.status_code != 429
+
+
+def test_provision_rate_limit_forgets_attempts_older_than_the_window(client, monkeypatch):
+    monkeypatch.setattr(app_module, "PROVISION_RATE_LIMIT_MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(app_module, "PROVISION_RATE_LIMIT_WINDOW_S", 60)
+    app_module.session.start()
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module.time, "time", lambda: clock["now"])
+
+    client.post("/api/provision", json=_garbage_request())
+    blocked = client.post("/api/provision", json=_garbage_request())
+    assert blocked.status_code == 429
+
+    clock["now"] += 61  # past the window
+    allowed_again = client.post("/api/provision", json=_garbage_request())
+    assert allowed_again.status_code != 429
+
+
+def test_an_accepted_attempt_still_counts_toward_the_limit(client, monkeypatch):
+    """The limit exists to bound how many tries one source gets, not just
+    how many bad ones; a successful-looking submission must count too,
+    or an attacker could burn through the exemption with syntactically
+    valid envelopes carrying wrong credentials, which is the actual
+    attack this defends against."""
+    monkeypatch.setattr(app_module, "PROVISION_RATE_LIMIT_MAX_ATTEMPTS", 1)
+    app_module.session.start()
+    configurator_pubkey = crypto.KeyPair.generate().public_bytes_b64()
+
+    first = client.post(
+        "/api/provision",
+        json={
+            "configurator_pubkey": configurator_pubkey,
+            "envelope": {"nonce": "x", "ciphertext": "y"},
+            "pin": app_module.session.pin_for_testing(),
+        },
+    )
+    assert first.status_code != 429
+
+    second = client.post("/api/provision", json=_garbage_request())
+    assert second.status_code == 429
+
+
+# -- setup PIN: the one credential in this exchange that GET /api/pair
+# never hands out, so it is what actually distinguishes a real
+# technician from anyone who just scripted against the API
+
+
+def test_provision_rejects_a_wrong_pin_with_a_safe_message(client):
+    app_module.session.start()
+    configurator_pubkey = crypto.KeyPair.generate().public_bytes_b64()
+
+    resp = client.post(
+        "/api/provision",
+        json={
+            "configurator_pubkey": configurator_pubkey,
+            "envelope": {"nonce": "x", "ciphertext": "y"},
+            "pin": "000000",
+        },
+    )
+
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert "pin" in body["error"].lower()
+    # Must not leak the real PIN back in the rejection message.
+    assert app_module.session.pin_for_testing() not in body["error"]
+
+
+def test_api_pair_never_includes_the_pin(client):
+    app_module.session.start()
+    resp = client.get("/api/pair")
+    body = resp.get_json()
+    assert "pin" not in body
+    assert app_module.session.pin_for_testing() not in resp.get_data(as_text=True)
+
+
+def test_api_debug_pin_returns_the_real_pin_in_simulate_mode(client):
+    app_module.session.start()
+    resp = client.get("/api/debug/pin")
+    assert resp.status_code == 200
+    assert resp.get_json()["pin"] == app_module.session.pin_for_testing()
+
+
+def test_api_debug_pin_is_unavailable_outside_simulate_mode(client, monkeypatch):
+    monkeypatch.setattr(app_module, "SIMULATE", False)
+    resp = client.get("/api/debug/pin")
+    assert resp.status_code == 404
