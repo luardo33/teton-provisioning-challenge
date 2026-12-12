@@ -1,0 +1,68 @@
+"""
+scripts/factory_reset.sh has no pure logic to call into (it is a thin
+wrapper around rm/nmcli/systemctl, meaningless to run against a real
+system from this test suite), so what is actually worth guarding here
+is syntax validity and that it has not silently drifted from the two
+values it must match exactly: provisioning_session.PROVISIONED_MARKER_PATH
+and network_manager.TARGET_CONNECTION_NAME. A reset script that deletes
+the wrong connection name, or checks the wrong marker path, silently
+does nothing useful.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
+import network_manager  # noqa: E402
+import provisioning_session  # noqa: E402
+
+SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "..", "scripts", "factory_reset.sh")
+
+
+def _read_script() -> str:
+    with open(SCRIPT_PATH, encoding="utf-8") as f:
+        return f.read()
+
+
+def test_script_exists_and_is_executable():
+    assert os.path.isfile(SCRIPT_PATH)
+    assert os.access(SCRIPT_PATH, os.X_OK)
+
+
+def test_script_syntax_is_valid():
+    bash = shutil.which("bash")
+    if not bash:
+        import pytest
+
+        pytest.skip("bash not available on this machine")
+
+    result = subprocess.run([bash, "-n", SCRIPT_PATH], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_marker_path_default_matches_provisioning_session():
+    script = _read_script()
+    assert f'TETON_PROVISIONED_MARKER:-{provisioning_session.DEFAULT_PROVISIONED_MARKER_PATH}' in script
+
+
+def test_target_connection_name_matches_network_manager():
+    script = _read_script()
+    assert network_manager.TARGET_CONNECTION_NAME in script
+
+
+def test_refuses_to_run_without_root_before_anything_destructive():
+    """A non-root run would fail confusingly partway through (rm of a
+    root-owned file, nmcli and systemctl needing privileges), rather
+    than refusing up front with a clear message. Running the script
+    unprivileged to prove this is not portable across sandboxes (this
+    suite may itself already be running as root); instead confirm the
+    `id -u` guard clause exists and comes before any destructive
+    command in the script's own source."""
+    script = _read_script()
+    guard_index = script.index("id -u")
+    first_destructive = min(
+        i for i in (script.find('rm -f "$MARKER"'), script.find("nmcli connection delete")) if i != -1
+    )
+    assert guard_index < first_destructive
