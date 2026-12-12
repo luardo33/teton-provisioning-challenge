@@ -274,6 +274,24 @@ runs, calling real `nmcli` commands. See `README.md` for the hardware
 checklist and how to verify AP-mode support before relying on this in
 the field.
 
+### A note on the optional Dockerfile and the "no internet" constraint
+
+The repo also includes a `Dockerfile` that runs this same simulated demo
+with no manual dependency install, purely as a convenience for whoever
+reviews this submission. It is worth being explicit that this does not
+weaken constraint 1 ("no internet required... no cloud relay"): that
+constraint is about the channel between the configurator and the Teton
+Device during provisioning, which is unchanged by, and has nothing to
+do with, how a reviewer happens to set up the two processes on their
+own machine. The container still runs in simulate mode, for the same
+reason this sandbox does — no Wi-Fi radio to actually create an AP or
+join a network with — so it demonstrates the same subset of the system
+`scripts/demo.sh` already does on bare metal, no more. It was not
+possible to build-test this image from the sandbox used for this
+project's own development (no route to Docker Hub from there); the
+bare-metal instructions in `README.md` remain the verified, primary way
+to reproduce the demo.
+
 ## 6. Scaling to 200 devices, non-technical staff, one hospital wing
 
 The current design provisions one device at a time, with one technician
@@ -336,6 +354,24 @@ Changes that would be needed:
    outside this repo's scope (there is no BSP build environment here to
    verify it against), but the systemd side of that split is implemented
    and tested (`tests/test_systemd_unit.py`), not just described.
+
+   The unit is also gated so it only ever runs when a device actually
+   needs provisioning:
+   `ConditionPathExists=!/var/lib/teton-provisioning/provisioned`, paired
+   with a marker file `device/provisioning_session.py` writes on a real
+   successful join. At fleet scale this matters more than it looks: 200
+   devices restarting a setup AP on every power cycle (brownout, a
+   firmware update's reboot, a technician unplugging the wrong unit) is
+   200 new, unauthenticated local radios in a hospital wing, not just an
+   inconvenience. Gating on the marker means only devices that genuinely
+   have no credentials yet, or were deliberately reset
+   (`scripts/factory_reset.sh`, standing in here for a physical
+   reset-button-plus-LED flow), ever expose that surface. This condition
+   is evaluated by `systemd` itself before `EnvironmentFile=` is applied,
+   so unlike the interface name, the marker path has to stay a literal in
+   the unit file; `tests/test_systemd_unit.py` and
+   `tests/test_factory_reset_script.py` cross-check it against the
+   Python-side default so the two cannot silently drift apart.
 
 What would **not** need to change: the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, because it is

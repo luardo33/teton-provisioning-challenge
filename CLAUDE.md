@@ -51,8 +51,19 @@ application-layer encryption on top of WPA2. Full design rationale is in
   Wi-Fi interface name) is deliberately kept out of the unit itself, in
   an optional `EnvironmentFile=` (`systemd/teton-provisioning.env.example`),
   so the same unit ships unchanged across a fleet image — see
-  `docs/ARCHITECTURE.md` section 6. Not yet installed/tested on the
-  actual Teton device hardware, only syntax-checked.
+  `docs/ARCHITECTURE.md` section 6. The unit also only starts when the
+  device is not already provisioned
+  (`ConditionPathExists=!/var/lib/teton-provisioning/provisioned`, set by
+  `device/provisioning_session.py` on a real successful join);
+  `scripts/factory_reset.sh` reverses this for a demo or a real reset.
+  Not yet installed/tested on the actual Teton device hardware, only
+  syntax-checked.
+- `Dockerfile`: optional review convenience, runs `scripts/demo.sh` in
+  simulate mode with no manual dependency install — never a substitute
+  for the bare-metal path, see README.md. **Not actually build-tested**:
+  the sandbox used for this project's AI-assisted development cannot
+  reach Docker Hub, so only static review and `tests/test_dockerfile.py`
+  back it. Build it yourself before relying on it.
 
 ## Commands
 

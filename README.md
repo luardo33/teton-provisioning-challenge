@@ -78,6 +78,34 @@ Python CLI), then runs the automated test suite. `evidence/` also has a
 sample QR code (`sample_pairing_qr.png`) from one of these runs, the
 same one a technician would scan with their phone.
 
+### Optional: the same simulated demo in Docker
+
+If you would rather not install Python/Node dependencies on your own
+machine just to review this, a `Dockerfile` is provided that runs the
+exact same `scripts/demo.sh` above, with no manual setup:
+
+```bash
+docker build -t teton-provisioning-review .
+docker run --rm teton-provisioning-review
+```
+
+This is purely a review-environment convenience and does not change or
+touch the provisioning protocol itself: it still runs in simulate mode
+(no real Wi-Fi radio exists inside a container), the same constraint
+the manual `./scripts/demo.sh` run above is already under. The standard
+Ubuntu machine instructions above and in the next section remain the
+primary, literal way to reproduce this demo, including the only way to
+show a real Wi-Fi connection being established (constraint 2 of the
+brief). **Note:** I was not able to actually build and run this image
+myself — the sandbox I used for this project's AI-assisted development
+blocks outbound connections to Docker Hub, so the image pull itself
+could not be tested from there. The Dockerfile has been reviewed
+carefully and a static test suite (`tests/test_dockerfile.py`) checks
+it for the mistakes that would matter most (simulate mode pinned on,
+the right entrypoint, `curl` present for the debug PIN endpoint), but
+if it fails to build for you, the commands above under "Quick start"
+are the verified fallback.
+
 ## Running the real thing, on real Ubuntu hardware
 
 ### Hardware requirements
@@ -188,6 +216,30 @@ sudo systemctl status teton-provisioning.service   # should show "active (runnin
 This replaces the manual `sudo TETON_SIMULATE=0 ... python3 app.py` step
 above; the two are not meant to run at the same time (they would fight
 over the same ports and the same AP connection name).
+
+**The service only starts when the device actually needs provisioning.**
+A device that already joined a network has nothing to gain from the
+setup AP coming back on every later boot, in the way of its normal
+operation, and offering it as an attack surface. The unit file's
+`ConditionPathExists=!/var/lib/teton-provisioning/provisioned` makes
+`systemctl start` (and boot) a no-op once that marker file exists;
+`systemctl status` will show `inactive (dead)` with `ConditionResult=no`
+rather than a failure. `device/provisioning_session.py` writes that
+marker the moment a join actually succeeds, so a freshly-flashed device
+(no marker yet) boots straight into setup mode, and a previously
+provisioned one does not.
+
+To put a device back into setup mode (a factory reset, or a technician
+reusing a demo unit):
+
+```bash
+sudo ./scripts/factory_reset.sh
+```
+
+This removes the marker, deletes the saved facility-network connection
+profile, and restarts the service immediately rather than waiting for
+the next reboot. See `docs/ARCHITECTURE.md` section 6 for how this maps
+to a real physical reset button.
 
 ### Provision it
 
