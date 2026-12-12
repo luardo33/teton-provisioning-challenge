@@ -14,9 +14,14 @@ devices in a hospital wing. This file covers setup and how to run it.
 1. The device generates a fresh keypair and a random one-time password,
    then starts a temporary Wi-Fi access point of its own
    (`Teton-Setup-<id>`).
-2. The technician joins that access point with their phone or laptop and
-   opens a page the device serves locally. The page shows a short code;
-   the technician confirms it matches the one on the device's screen.
+2. The technician scans the device's QR code. On a real phone this joins
+   the access point directly (a standard `WIFI:` QR code, no app
+   needed) and, best effort, pops up a "Sign in to network" page by
+   itself, the same mechanism hotel/airport Wi-Fi portals use. If that
+   pop-up does not appear, the printed network name/password and URL
+   below the QR code still work by hand, exactly as before this existed.
+   Either way, the technician confirms the short code shown matches the
+   one on the device's screen before going further.
 3. The technician types the facility's Wi-Fi name and password into that
    page. It is encrypted in the browser (X25519 + AES-256-GCM) before
    being sent.
@@ -27,7 +32,8 @@ devices in a hospital wing. This file covers setup and how to run it.
 
 ```
 device/              Runs on the Teton Device. Flask/HTTPS server,
-                      crypto, QR code, and the nmcli/hostapd wrapper.
+                      captive-portal HTTP listener, crypto, QR code, and
+                      the nmcli/hostapd wrapper.
 configurator_web/    The browser-based configurator (served by the
                       device itself, no install needed on the phone).
 configurator_cli/    A command-line configurator, for a second laptop
@@ -95,7 +101,8 @@ same one a technician would scan with their phone.
   adapter shares the host's existing connection and cannot bring up its
   own access point or independently join a network — using it would not
   actually exercise the "device connects to a real network" requirement.
-- Root privileges (`nmcli` needs them for most operations here).
+- Root privileges (`nmcli` needs them for most operations here, and so
+  does binding port 80 for the captive-portal listener below).
 
 ### Setup
 
@@ -103,10 +110,13 @@ same one a technician would scan with their phone.
 sudo apt update
 sudo apt install -y python3 python3-pip network-manager
 pip install --break-system-packages -r requirements.txt
-
-cd device
-python3 gen_cert.py          # generates device.crt / device.key, once
 ```
+
+There is no separate certificate-generation step: `app.py` generates
+`device.crt`/`device.key` itself on every run, using the access point's
+real IP address (NetworkManager assigns it, commonly `10.42.0.1`, not
+always `192.168.4.1`) so the certificate actually matches the address
+the configurator connects to.
 
 ### Find your Wi-Fi interface name
 
@@ -130,10 +140,23 @@ a printed label workflow.
 
 ### Provision it
 
-**With a phone:** scan the QR code (or manually join the printed network
-name/password and open the printed URL). Confirm the fingerprint shown
-in the browser matches the one printed on the device. Enter your real
-Wi-Fi name and password and submit.
+**With a phone:** scan the QR code. It should join the network and, best
+effort, open a "Sign in to network" page on its own within a few
+seconds; this has been verified at the server/protocol level (DNS
+hijack, redirect/response behavior for each OS's probe) but not yet
+against a real phone's captive-portal UI, see `docs/ARCHITECTURE.md`'s
+captive-portal section for the per-OS caveats and what is and is not
+confirmed. If the pop-up does not appear, manually join the printed
+network name/password and open the printed URL instead. Either way,
+confirm the fingerprint shown matches the one printed on the device
+before entering your real Wi-Fi name and password.
+
+Set `TETON_CAPTIVE_PORT=0` to disable the automatic pop-up entirely and
+always fall back to the manual steps (for example on a machine that
+cannot bind port 80), or `TETON_CAPTIVE_PORT=<other port>` to run it on
+a non-standard port for testing (a phone's OS will not treat a
+non-standard port as a captive portal, so this is for local testing of
+the landing page only, with a browser, not for real devices).
 
 **With the CLI configurator instead of a phone:**
 
@@ -187,3 +210,11 @@ ciphertext, wrong key, malformed request).
 - **"Could not join '...'"** after submitting: double-check the facility
   Wi-Fi password; `nmcli`'s error is surfaced back to the configurator
   page/CLI as-is.
+- **QR code joins Wi-Fi but no pop-up appears**: this is expected on some
+  phones/OS versions, not a bug to chase; the captive-portal pop-up is
+  best effort by design (see `docs/ARCHITECTURE.md`). Open a browser and
+  go to the printed URL by hand instead.
+- **Captive-portal listener warns "Permission denied" on startup**: it
+  needs root to bind port 80, same as `nmcli`. Either run the whole
+  process with `sudo` (as shown above) or set `TETON_CAPTIVE_PORT=0` to
+  disable it and rely on the manual fallback only.

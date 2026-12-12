@@ -108,6 +108,60 @@ fleet rollout; it was left out of this demo to keep the amount of
 device-local file and permission handling in scope for the time
 available.
 
+### Captive portal: convenience, not a new trust anchor
+
+The QR code now encodes a standard `WIFI:T:WPA;S:...;P:...;;` payload
+instead of a custom JSON document, so a phone's own camera app offers to
+join the setup AP directly. Once joined, the device also answers the
+connectivity-check requests every phone OS makes automatically on a new
+network (Apple's `hotspot-detect.html`, Android's `generate_204`,
+Windows' `connecttest.txt`) in a way that makes the OS itself pop up a
+"sign in to network" browser pointed at the device, the same mechanism
+every hotel/airport/train Wi-Fi portal uses. Two pieces make this work:
+
+1. **DNS hijack on the setup AP only.** `network_manager.py` drops a
+   `address=/#/<ap-ip>` record into NetworkManager's
+   `dnsmasq-shared.d/`, so every DNS lookup made by anything connected to
+   the setup AP resolves to the device itself (phone probes always use a
+   hostname, never an IP, so without this they would simply fail to
+   resolve against an AP with no real upstream internet). This only ever
+   applies to the AP; it is torn down the moment the AP comes down, and
+   `connect_to_network`'s join to the real facility network is
+   unaffected.
+2. **A second, plain-HTTP server (`device/captive_portal.py`, port
+   80),** separate from the real HTTPS provisioning server on 8443. It
+   answers each OS's probe, and serves a small landing page with a
+   "Continue to secure setup" link across to the real HTTPS page.
+
+**Why a second plain-HTTP server, instead of just pointing the pop-up at
+the existing HTTPS page:** the self-signed certificate used by the real
+server is not trusted by anything, and the sandboxed mini-browser an OS
+opens for a captive portal generally has no "proceed anyway" option the
+way Safari or Chrome does for an untrusted certificate; in practice it
+is more likely to show a blank error than let the technician through at
+all. So the auto-opened page is deliberately kept free of anything
+sensitive: it shows the same fingerprint already printed on the device
+and a link across to the real HTTPS page, where the fingerprint
+confirmation and the encrypted credential exchange still happen exactly
+as described above. Nothing about the trust model changes: the
+fingerprint comparison is still the step that actually defeats a rogue
+AP, the QR/pop-up chain only saves the technician the two manual steps
+of joining Wi-Fi and opening a browser.
+
+**What is and is not confirmed.** The DNS hijack and the per-OS probe
+responses are verified at the protocol level: each probe path returns
+the response that is documented to trigger that OS's captive-portal
+detection, and the landing page itself has been checked by hand (`curl`
+and a headless-browser screenshot). What has not been verified is the
+actual pop-up on a real phone's screen, which depends on OS version and
+is known to vary: iOS in particular has tightened Captive Network
+Assistant's behavior release over release, and both platforms treat the
+pop-up as a notification the user can dismiss rather than a guarantee.
+This is exactly why the manual fallback (printed network name/password
+and URL) was kept rather than replaced: the automatic path is a
+convenience layered on top of a flow that still works completely
+without it.
+
 ## 4. State machine
 
 ```
@@ -135,6 +189,13 @@ default). Concretely, this means:
   paths (tampered ciphertext, wrong key, garbled request).
 - Simulated: actually radiating a Wi-Fi access point and actually
   joining the hospital network, because this sandbox has no Wi-Fi radio.
+- Also real, unmocked, but not yet observed end to end on a phone: the
+  captive-portal DNS hijack and HTTP probe responses (see section 3's
+  captive-portal subsection) have been verified by hand against the
+  running server (curl, a headless-browser screenshot of the landing
+  page); the actual "sign in to network" pop-up on a real phone has not,
+  since that is a real-hardware/real-phone step this sandbox cannot
+  exercise, same category as the two `nmcli` operations above.
 
 On real Ubuntu hardware with `TETON_SIMULATE=0`, the exact same code path
 runs, calling real `nmcli` commands. See `README.md` for the hardware

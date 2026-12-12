@@ -14,15 +14,24 @@ application-layer encryption on top of WPA2. Full design rationale is in
 ## Current status
 
 - Protocol logic, crypto, HTTP server, browser app, and CLI configurator:
-  built and tested (`TETON_SIMULATE=1`, the default). 10/10 tests passing.
+  built and tested (`TETON_SIMULATE=1`, the default). Full `pytest`
+  suite passing, no skips.
 - Real hardware (actually creating a Wi-Fi AP and joining a real network
-  with `nmcli`): **not yet verified**. Needs a Wi-Fi adapter with AP-mode
-  support, either a native Ubuntu install or a VM with that adapter
-  passed through directly (not bridged/NAT). See README.md "Hardware
-  requirements."
-- Do not mark the real-hardware step as done until it has actually been
-  run on real hardware with `TETON_SIMULATE=0` and verified with
-  `nmcli connection show --active`.
+  with `nmcli`): **verified**, on a native Ubuntu install with a real
+  Wi-Fi adapter, `TETON_SIMULATE=0`, confirmed with
+  `nmcli connection show --active`. That run surfaced several real bugs
+  (hardcoded `192.168.4.1` vs NetworkManager's actual hotspot IP, a
+  stale nmcli scan cache right after leaving AP mode, the configurator
+  page freezing after a successful join), all fixed and covered by
+  tests. See `docs/ARCHITECTURE.md` and the project notes doc for
+  detail.
+- Captive portal (QR auto-joins the AP, device answers OS connectivity
+  probes to pop up the setup page automatically): built and covered by
+  tests (`device/captive_portal.py`, DNS hijack in
+  `device/network_manager.py`), verified by hand at the protocol/server
+  level. **Not yet verified on a real phone's screen** — see
+  `docs/ARCHITECTURE.md` section 3 for exactly what is and is not
+  confirmed.
 
 ## Commands
 
@@ -36,7 +45,7 @@ pip install --break-system-packages -r requirements.txt
 python3 -m pytest tests/ -v
 
 # Real device run (needs real hardware, see README.md):
-cd device && python3 gen_cert.py
+# app.py generates its own TLS cert on every run, no separate step needed.
 sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<iface> python3 app.py
 ```
 
