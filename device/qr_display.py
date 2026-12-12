@@ -1,22 +1,27 @@
 """
 qr_display.py
 
-Renders the pairing QR code that the technician scans with the
-configurator (phone or laptop camera) to join the device's temporary
-access point and establish trust in its public key.
+Renders the QR code a technician scans to join the device's temporary
+access point.
 
-The QR payload is a small JSON document, never the target Wi-Fi
-credentials, only information about the *temporary* provisioning channel:
+The QR payload is now the standard `WIFI:` format that iOS and Android
+recognize natively from the camera app:
 
-    {
-        "v": 1,
-        "device_id": "teton-ab12cd34",
-        "ap_ssid": "Teton-Setup-ab12cd34",
-        "ap_password": "<random, generated at boot>",
-        "server_url": "https://192.168.4.1:8443",
-        "pubkey": "<base64 X25519 public key>",
-        "pubkey_fp": "AB12-CD34-EF56-7890"
-    }
+    WIFI:T:WPA;S:Teton-Setup-ab12cd34;P:<random, generated at boot>;;
+
+Scanning it offers the phone's own "Join Network" action, no app and no
+typing needed. An earlier version of this QR instead carried a small
+JSON document (device_id, pubkey, pubkey_fp, server_url) for a human to
+read off a generic QR scanner, but nothing in this project ever parsed
+that JSON back out of an image: the real pairing handshake always goes
+over GET /api/pair once the browser (or configurator_cli.py) is already
+talking to the device, after joining the Wi-Fi network some other way.
+Since the AP credentials are the one piece of information that actually
+benefits from being camera-readable in a way the phone's OS acts on, the
+QR now carries only those, in the one format phones recognize for it.
+PairingInfo still carries the rest (device_id, pubkey, fingerprint,
+server_url) for the text shown alongside the QR and for the fallback
+instructions below it.
 
 The ap_password here only protects the local setup Wi-Fi network, it is
 not a hospital network credential. It is generated fresh every time the
@@ -30,10 +35,33 @@ AP password and URL by hand if needed.
 
 from __future__ import annotations
 
+import io
 import json
 from dataclasses import dataclass
 
 import qrcode
+
+# Characters the WIFI: QR format requires to be backslash-escaped inside
+# the SSID and password fields, since they are the format's own field
+# and record separators. The device's own generated AP passwords never
+# contain any of these (see provisioning_session._generate_ap_password),
+# but the SSID or a hand-edited password could in principle, so this is
+# applied unconditionally rather than assumed unnecessary.
+_WIFI_QR_SPECIAL_CHARS = "\\;,:\""
+
+
+def _escape_wifi_qr_value(value: str) -> str:
+    return "".join(f"\\{ch}" if ch in _WIFI_QR_SPECIAL_CHARS else ch for ch in value)
+
+
+def wifi_join_qr_payload(ssid: str, password: str) -> str:
+    """Build the standard WIFI: QR payload for joining a WPA/WPA2 network.
+
+    This is the exact text format both iOS's Camera app and Android's
+    camera/Lens recognize and offer a one-tap "Join Network" action for,
+    with no app install and no manual SSID/password entry.
+    """
+    return f"WIFI:T:WPA;S:{_escape_wifi_qr_value(ssid)};P:{_escape_wifi_qr_value(password)};;"
 
 
 @dataclass
@@ -46,6 +74,9 @@ class PairingInfo:
     pubkey_fingerprint: str
 
     def to_json(self) -> str:
+        """Kept for reference/debug logging; no longer what the QR encodes
+        (see module docstring) and not read back by any code in this
+        project."""
         return json.dumps(
             {
                 "v": 1,
@@ -58,10 +89,13 @@ class PairingInfo:
             }
         )
 
+    def wifi_qr_payload(self) -> str:
+        return wifi_join_qr_payload(self.ap_ssid, self.ap_password)
+
 
 def render_qr_png(pairing_info: PairingInfo, out_path: str) -> None:
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M)
-    qr.add_data(pairing_info.to_json())
+    qr.add_data(pairing_info.wifi_qr_payload())
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
     img.save(out_path)
@@ -69,24 +103,36 @@ def render_qr_png(pairing_info: PairingInfo, out_path: str) -> None:
 
 def render_qr_terminal(pairing_info: PairingInfo) -> str:
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M)
-    qr.add_data(pairing_info.to_json())
+    qr.add_data(pairing_info.wifi_qr_payload())
     qr.make(fit=True)
-
-    import io
 
     buf = io.StringIO()
     qr.print_ascii(out=buf, tty=False)
     ascii_qr = buf.getvalue()
 
+    banner_width = 40
     summary = (
-        f"\nTeton Device setup\n"
-        f"-------------------\n"
-        f"1. On your phone or laptop, join Wi-Fi network: {pairing_info.ap_ssid}\n"
-        f"   Password: {pairing_info.ap_password}\n"
-        f"2. Open a browser and go to: {pairing_info.server_url}\n"
-        f"3. Confirm the key shown in the browser matches: {pairing_info.pubkey_fingerprint}\n"
-        f"4. Enter your facility's Wi-Fi name and password when asked.\n\n"
+        f"\n{'=' * banner_width}\n"
+        f"  Teton Device Setup\n"
+        f"{'=' * banner_width}\n\n"
+        f"1. Scan the QR code below with your phone's camera and tap\n"
+        f"   'Join Network' when it appears. Your phone should then show\n"
+        f"   a 'Sign in to network' prompt that opens the setup page for\n"
+        f"   you; tap it.\n"
+        f"   If nothing pops up within a few seconds, join Wi-Fi network\n"
+        f"   '{pairing_info.ap_ssid}' by hand (password: {pairing_info.ap_password})\n"
+        f"   and open a browser to {pairing_info.server_url}\n"
+        f"   A browser (not the pop-up page) will warn the connection is\n"
+        f"   not private. This is expected (see step 2 below). Accept it.\n"
+        f"   If the page stays blank after that, reload it once, some\n"
+        f"   browsers need a second try with a self-signed certificate.\n"
+        f"2. Confirm the key shown matches: {pairing_info.pubkey_fingerprint}\n"
+        f"3. Enter your facility's Wi-Fi name and password when asked.\n\n"
         f"{ascii_qr}\n"
-        f"(Scanning the QR code does steps 1-3 automatically on most phones.)\n"
+        f"(This QR code only joins the setup Wi-Fi network, confirmed by\n"
+        f"scanning it with a real phone. The automatic pop-up to the setup\n"
+        f"page is best effort: it depends on the phone's OS and is not\n"
+        f"guaranteed on every device, which is why steps 1's fallback and\n"
+        f"step 2's fingerprint check still matter either way.)\n"
     )
     return summary

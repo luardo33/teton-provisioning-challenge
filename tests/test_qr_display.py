@@ -1,0 +1,43 @@
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
+
+from qr_display import PairingInfo, wifi_join_qr_payload
+
+
+def _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t"):
+    return PairingInfo(
+        device_id="teton-ab12cd34",
+        ap_ssid=ap_ssid,
+        ap_password=ap_password,
+        server_url="https://10.42.0.1:8443",
+        pubkey_b64="deadbeef",
+        pubkey_fingerprint="AB12-CD34-EF56-7890",
+    )
+
+
+def test_wifi_join_qr_payload_matches_the_standard_format():
+    payload = wifi_join_qr_payload("Teton-Setup-ab12cd34", "xK7mPz2QnR4t")
+    assert payload == "WIFI:T:WPA;S:Teton-Setup-ab12cd34;P:xK7mPz2QnR4t;;"
+
+
+def test_wifi_join_qr_payload_escapes_special_characters():
+    # A ssid/password containing a field separator must not be allowed to
+    # break out of its own field and corrupt the QR payload.
+    payload = wifi_join_qr_payload('We;ird,SSID:"name"', 'pa\\ss')
+    assert payload == 'WIFI:T:WPA;S:We\\;ird\\,SSID\\:\\"name\\";P:pa\\\\ss;;'
+
+
+def test_pairing_info_wifi_qr_payload_uses_the_setup_ap_credentials():
+    # The QR must only ever carry the device's own temporary setup AP
+    # credentials, never the facility's real target Wi-Fi password (that
+    # one travels encrypted, over the app-layer crypto, not a QR code).
+    pairing = _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t")
+    assert pairing.wifi_qr_payload() == wifi_join_qr_payload("Teton-Setup-ab12cd34", "xK7mPz2QnR4t")
+
+
+def test_to_json_is_unchanged_for_reference_but_no_longer_what_the_qr_encodes():
+    pairing = _pairing()
+    assert pairing.ap_ssid in pairing.to_json()
+    assert pairing.to_json() != pairing.wifi_qr_payload()
