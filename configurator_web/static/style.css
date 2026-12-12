@@ -109,6 +109,12 @@ form input {
   font-size: 1rem;
 }
 
+.hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 6px 0 0;
+}
+
 button {
   margin-top: 20px;
   width: 100%;

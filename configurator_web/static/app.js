@@ -6,6 +6,13 @@
  * external network calls: nacl-fast.min.js is vendored locally so this
  * works with zero internet access, as required.
  *
+ * POST /api/provision also carries the one-time setup PIN the
+ * technician reads off the device's own screen (see
+ * device/provisioning_session.py). It is never fetched by this script;
+ * GET /api/pair already hands the device's public key to anyone on the
+ * setup AP, so confirming the fingerprint only guards against a rogue
+ * device, not a rogue configurator, and the PIN is what closes that gap.
+ *
  * Crypto split:
  *   - X25519 scalar multiplication: done with tweetnacl (nacl.scalarMult),
  *     because browser support for X25519 inside native WebCrypto is
@@ -166,6 +173,7 @@ form.addEventListener("submit", async (ev) => {
 
   const ssid = document.getElementById("ssid").value;
   const password = document.getElementById("password").value;
+  const pin = document.getElementById("pin").value;
 
   const sharedSecret = nacl.scalarMult(configuratorPrivateKey, devicePublicKeyBytes);
   const aesKey = await deriveSessionKey(sharedSecret);
@@ -185,6 +193,7 @@ form.addEventListener("submit", async (ev) => {
     body: JSON.stringify({
       configurator_pubkey: b64urlEncode(configuratorPublicKeyBytes),
       envelope,
+      pin,
     }),
   });
 

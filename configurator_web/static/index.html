@@ -47,6 +47,18 @@
           <button type="button" id="toggle-password" class="toggle-password-btn" aria-label="Show password">Show</button>
         </div>
 
+        <label for="pin">Setup PIN</label>
+        <input
+          type="text"
+          id="pin"
+          name="pin"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          autocomplete="off"
+          required
+        />
+        <p class="hint">Shown only on the device's own screen, never share it over a call or message.</p>
+
         <button type="submit" id="submit-btn" disabled>Connect device</button>
       </form>
     </section>

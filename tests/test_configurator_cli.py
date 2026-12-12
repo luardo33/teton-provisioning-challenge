@@ -47,6 +47,7 @@ def _base_argv():
         "--url", "https://127.0.0.1:8443",
         "--ssid", "Bunkeren",
         "--wifi-password", "hunter2",
+        "--pin", "482917",
         "--insecure", "--yes",
     ]
 
@@ -90,6 +91,21 @@ def test_survives_a_dropped_connection_mid_poll_instead_of_crashing():
         ],
     )
     assert code == 0
+
+
+def test_yes_without_pin_is_rejected_instead_of_hanging_on_input(capsys):
+    """--yes means scripted/CI use with no human present. Without --pin
+    there would be nothing to fall back on except a blocking input(),
+    which would hang any CI run forever instead of failing fast."""
+    argv = [
+        "--url", "https://127.0.0.1:8443",
+        "--ssid", "Bunkeren",
+        "--wifi-password", "hunter2",
+        "--insecure", "--yes",
+    ]
+    code = _run_main(argv, _pair_payload(), provision_status_code=200, status_sequence=[])
+    assert code == 2
+    assert "--pin" in capsys.readouterr().out
 
 
 def test_reports_ambiguous_outcome_instead_of_crashing_when_connection_never_returns(capsys):
