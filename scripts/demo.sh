@@ -40,6 +40,13 @@ export TETON_WIFI_INTERFACE=wlan0
 # which does not exist here), so it is disabled rather than left to fail
 # with a permission error on every run.
 export TETON_CAPTIVE_PORT=0
+# A successful join writes a "this device is provisioned" marker (see
+# device/provisioning_session.py and systemd/teton-provisioning.service's
+# ConditionPathExists=). This demo has nothing to do with that real
+# system path and may run as root (inside the Docker image, say), so
+# point it at a throwaway file under evidence/ instead of ever touching
+# /var/lib on whatever machine runs this script.
+export TETON_PROVISIONED_MARKER="$EVIDENCE_DIR/demo-provisioned-marker"
 (cd device && python3 app.py) &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
