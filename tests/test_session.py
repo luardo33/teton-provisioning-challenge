@@ -61,3 +61,17 @@ def test_pairing_response_never_exposes_private_key():
     session.start()
     response = session.pairing_response()
     assert set(response.keys()) == {"device_id", "pubkey", "pubkey_fp"}
+
+
+def test_start_uses_the_real_ap_ip_instead_of_the_hardcoded_default(monkeypatch):
+    """Regression test: start() used to always report the default
+    192.168.4.1 in the QR/pairing info, even when NetworkManager had
+    actually brought the hotspot up on a different address (commonly
+    10.42.0.1), which is what broke the QR and the TLS cert on real
+    hardware."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    monkeypatch.setattr(session._nm, "current_ip_address", lambda interface: "10.42.0.1")
+
+    pairing = session.start()
+
+    assert pairing.server_url == "https://10.42.0.1:8443"

@@ -89,6 +89,19 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
     except Exception as exc:  # noqa: BLE001 - PNG rendering is a nice-to-have
         logger.warning("Could not render QR PNG: %s", exc)
 
+    # The AP's real gateway IP is only known now, after session.start()
+    # brought the hotspot up (NetworkManager picks it, it is not always
+    # 192.168.4.1). Generate the cert here, with that real IP in its SAN,
+    # instead of relying on a cert made ahead of time with a guessed
+    # address: otherwise the browser's certificate warning is for the
+    # wrong address entirely, on top of being self-signed.
+    from urllib.parse import urlparse
+
+    import gen_cert
+
+    ap_ip = urlparse(pairing.server_url).hostname
+    gen_cert.generate_self_signed_cert(cert_path, key_path, ip_address=ap_ip)
+
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
     app.run(host=host, port=port, ssl_context=ctx)

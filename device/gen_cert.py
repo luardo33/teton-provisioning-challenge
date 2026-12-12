@@ -25,11 +25,27 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
-def generate_self_signed_cert(cert_path: str = "device.crt", key_path: str = "device.key", common_name: str = "teton-device.local"):
+def generate_self_signed_cert(
+    cert_path: str = "device.crt",
+    key_path: str = "device.key",
+    common_name: str = "teton-device.local",
+    ip_address: str = "192.168.4.1",
+):
+    """Generate the cert's SAN for the AP's real gateway IP, not a guess.
+
+    NetworkManager picks the hotspot's own gateway IP (commonly
+    10.42.0.1, not the 192.168.4.1 this used to assume), so the caller
+    should pass the address it actually got from the running AP. The
+    192.168.4.1 default below only applies if nobody supplies one, kept
+    for backward compatibility with direct, standalone calls.
+    """
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.timezone.utc)
+
+    san_entries = [x509.DNSName("teton-device.local"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+    san_entries.append(x509.IPAddress(ipaddress.ip_address(ip_address)))
 
     cert = (
         x509.CertificateBuilder()
@@ -40,13 +56,7 @@ def generate_self_signed_cert(cert_path: str = "device.crt", key_path: str = "de
         .not_valid_before(now - datetime.timedelta(days=1))
         .not_valid_after(now + datetime.timedelta(days=365))
         .add_extension(
-            x509.SubjectAlternativeName(
-                [
-                    x509.DNSName("teton-device.local"),
-                    x509.IPAddress(ipaddress.ip_address("192.168.4.1")),
-                    x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
-                ]
-            ),
+            x509.SubjectAlternativeName(san_entries),
             critical=False,
         )
         .sign(key, hashes.SHA256())

@@ -20,6 +20,7 @@ import enum
 import logging
 import secrets
 import string
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
@@ -77,6 +78,22 @@ class ProvisioningSession:
             ApConfig(interface=self.interface, ssid=ap_ssid, passphrase=self._ap_password)
         )
         self.state = State.AP_UP
+
+        # NetworkManager picks the hotspot's gateway IP itself (commonly
+        # 10.42.0.1, not the 192.168.4.1 this used to assume blindly), so
+        # ask it for the real address instead of trusting the default
+        # argument. A couple of short retries cover the rare case where
+        # the address has not settled the instant the AP comes up; the
+        # ap_ip default is only a last-resort fallback if that query
+        # keeps coming back empty.
+        for _ in range(3):
+            actual_ip = self._nm.current_ip_address(self.interface)
+            if actual_ip:
+                ap_ip = actual_ip
+                break
+            time.sleep(0.5)
+        else:
+            logger.warning("Could not read the AP's real IP, falling back to %s", ap_ip)
 
         pairing = qr_display.PairingInfo(
             device_id=self.device_id,
