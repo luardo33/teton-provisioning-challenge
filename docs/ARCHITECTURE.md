@@ -162,6 +162,78 @@ and URL) was kept rather than replaced: the automatic path is a
 convenience layered on top of a flow that still works completely
 without it.
 
+### Authenticating the configurator, not just the device
+
+Everything in section 3 above authenticates the *device* to the
+technician: the fingerprint check is what tells a human they are talking
+to the real device and not a rogue AP impersonating it. Nothing
+described so far does the reverse. `GET /api/pair` hands the device's
+public key, and the fingerprint derived from it, to anyone who asks,
+unauthenticated, because the legitimate configurator needs exactly that
+information before it can even begin the ECDH exchange. That means any
+second device connected to the setup AP can fetch the same key, build
+its own cryptographically valid envelope (correct ECDH, correct
+`associated_data`) around fabricated Wi-Fi credentials, and submit it to
+`/api/provision`. The device decrypts it successfully, because
+cryptographically there is nothing wrong with it, and attempts a real
+connection that fails. Combined with the fact that a failed join
+restarts the setup AP for a legitimate retry, an unauthenticated
+attacker on the AP could previously repeat this indefinitely, winning
+the race against the real technician's next attempt each time and
+denying them service.
+
+Two mitigations address this, with different and complementary limits:
+
+1. **Per-source-IP rate limiting on `/api/provision`**
+   (`PROVISION_RATE_LIMIT_MAX_ATTEMPTS`/`_WINDOW_S` in `device/app.py`).
+   Distinct devices on the AP get distinct DHCP-assigned addresses, so
+   this bounds how many attempts one noisy or malicious source gets
+   without touching anyone else on the same AP, including the real
+   technician on a different address. It does not distinguish a
+   malicious submission from a genuine typo; both count the same way.
+
+2. **A one-time setup PIN** (`device/provisioning_session.py`,
+   `_generate_pin`), required on every `/api/provision` call and checked
+   before any decryption is attempted. Unlike the fingerprint and the
+   public key, the PIN is never served by `GET /api/pair` or any other
+   endpoint; it only ever appears in the terminal/screen banner next to
+   the AP password (`qr_display.render_qr_terminal`). A script that only
+   talks to the API, and never saw the device's own screen, cannot learn
+   it and cannot feasibly guess it (6 random digits, combined with the
+   rate limit above). This is the one piece of the handshake that
+   actually distinguishes "has the device's public key" (which the
+   protocol must hand out to anyone, by design) from "has physically
+   seen this device."
+
+**What the PIN does not and cannot fix.** Both the AP password and the
+PIN are shown on the same screen, to whoever is standing close enough to
+read it. The PIN raises the bar for a purely remote attacker who
+obtained the AP password some other way without ever seeing the device
+(overheard it, had it relayed by someone else), but it does nothing
+against a person who is physically present and can read the screen
+themselves: by this design's own threat model, that person has exactly
+the same information a legitimate technician does, and no protocol-level
+check can tell them apart. Closing that case would require a different
+kind of secret, one that never appears on the same screen as the AP
+password and ties authorization to something narrower than "stood near
+the device while it was in setup mode" (for example a one-time code
+printed under a tamper-evident seal at manufacturing time, checked
+against a factory-provisioned identity). That is a meaningfully larger
+piece of infrastructure (per-device factory secrets, and likely mutual
+TLS with device-specific client certificates) and is listed as future
+work in section 6, not attempted here.
+
+We also considered, and rejected for now, authenticating the
+configurator via an SMS one-time code. It does not fit this design: it
+would require a central backend that already knows which technician is
+authorized to provision which device, plus a third-party SMS gateway,
+and critically, the Teton Device has no network connectivity at the
+exact moment this check would need to happen (gaining that connectivity
+is the whole point of the flow). That would be a fleet-identity system,
+not a change to this protocol; it belongs in the same future-work
+category as the factory-secret approach above, not in this challenge's
+scope.
+
 ## 4. State machine
 
 ```
@@ -251,6 +323,19 @@ Changes that would be needed:
    device.** A non-technical team at scale needs a running tally (done /
    failed / pending) rather than a per-device page, so a handful of bad
    devices don't get lost among 190 good ones.
+5. **Package the service as part of the BSP image, not a manual
+   install.** `systemd/teton-provisioning.service` (see `README.md`) is
+   written with this in mind already: it never hardcodes anything that
+   varies per physical unit (the Wi-Fi interface name lives in an
+   optional `EnvironmentFile=`, not in the unit itself), so the same
+   unit file ships unchanged in a Yocto recipe across every device in
+   the fleet, and the per-unit override file lives on a persistent/data
+   partition rather than inside the rootfs slot a RAUC (or similar A/B)
+   update replaces, so it survives an OTA update instead of being wiped
+   by it. Actually building that Yocto recipe and partition layout is
+   outside this repo's scope (there is no BSP build environment here to
+   verify it against), but the systemd side of that split is implemented
+   and tested (`tests/test_systemd_unit.py`), not just described.
 
 What would **not** need to change: the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, because it is

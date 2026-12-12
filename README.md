@@ -22,9 +22,12 @@ devices in a hospital wing. This file covers setup and how to run it.
    below the QR code still work by hand, exactly as before this existed.
    Either way, the technician confirms the short code shown matches the
    one on the device's screen before going further.
-3. The technician types the facility's Wi-Fi name and password into that
-   page. It is encrypted in the browser (X25519 + AES-256-GCM) before
-   being sent.
+3. The technician types the facility's Wi-Fi name and password, plus the
+   one-time setup PIN also shown on the device's screen, into that page.
+   Everything is encrypted in the browser (X25519 + AES-256-GCM) before
+   being sent; the PIN itself travels inside that same encrypted request,
+   it is just never fetched from any API the way the fingerprint is (see
+   `docs/ARCHITECTURE.md` for what that buys and what it does not).
 4. The device decrypts it, tears down its temporary access point, and
    joins the real network with the credentials it just received.
 
@@ -149,14 +152,29 @@ a crash:
 ```bash
 sudo cp systemd/teton-provisioning.service /etc/systemd/system/
 sudo nano /etc/systemd/system/teton-provisioning.service
-# edit WorkingDirectory/ExecStart to wherever you actually cloned this
-# repo, and TETON_WIFI_INTERFACE to your real interface (see above)
+# edit WorkingDirectory/ExecStart to wherever you actually cloned this repo
+
+sudo cp systemd/teton-provisioning.env.example /etc/teton-provisioning.env
+sudo nano /etc/teton-provisioning.env
+# set TETON_WIFI_INTERFACE to your real interface (see above)
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now teton-provisioning.service
 sudo systemctl status teton-provisioning.service
 journalctl -u teton-provisioning.service -f   # live logs
 ```
+
+The Wi-Fi interface name lives in `/etc/teton-provisioning.env`, not in
+the `.service` file itself: `systemd` does not inherit a shell's
+`export`ed variables, and the unit file is meant to stay identical
+across every machine it is installed on, so the one thing that actually
+varies per machine (the interface name) goes in a separate file instead
+of requiring a hand-edited copy of the unit on each one. This is also
+what a real BSP build would do: a Yocto recipe ships the `.service` file
+unchanged as part of the image, and `/etc/teton-provisioning.env` lives
+on a persistent/data partition so a per-unit override survives an OTA
+update instead of being overwritten by it (see
+`docs/ARCHITECTURE.md` section 6).
 
 To actually confirm the restart-on-crash behavior rather than just
 trusting the config:
@@ -181,8 +199,12 @@ against a real phone's captive-portal UI, see `docs/ARCHITECTURE.md`'s
 captive-portal section for the per-OS caveats and what is and is not
 confirmed. If the pop-up does not appear, manually join the printed
 network name/password and open the printed URL instead. Either way,
-confirm the fingerprint shown matches the one printed on the device
-before entering your real Wi-Fi name and password.
+confirm the fingerprint shown matches the one printed on the device,
+then enter your real Wi-Fi name and password along with the one-time
+setup PIN also printed on the device (not the AP password, a separate
+code). The PIN is what actually gates the device's `/api/provision`
+endpoint: unlike the fingerprint, it is never handed out by any API
+call, only shown on the device itself.
 
 Set `TETON_CAPTIVE_PORT=0` to disable the automatic pop-up entirely and
 always fall back to the manual steps (for example on a machine that
@@ -199,7 +221,9 @@ python3 configurator_cli.py \
   --url https://192.168.4.1:8443 \
   --ssid "YourRealWifiName" \
   --insecure
-# it will prompt for the Wi-Fi password without echoing it
+# it will prompt for the Wi-Fi password (without echoing it), the
+# fingerprint confirmation, and the one-time setup PIN shown on the
+# device screen (--pin skips that last prompt if you already have it)
 ```
 
 (`--insecure` skips verifying the device's self-signed TLS certificate,
@@ -251,3 +275,9 @@ ciphertext, wrong key, malformed request).
   needs root to bind port 80, same as `nmcli`. Either run the whole
   process with `sudo` (as shown above) or set `TETON_CAPTIVE_PORT=0` to
   disable it and rely on the manual fallback only.
+- **"Incorrect PIN"**: re-read the PIN printed on the device's own
+  screen/terminal, not the AP password (they are two different values
+  shown next to each other). The PIN never appears anywhere an API call
+  could leak it, so there is no way to recover it except reading it off
+  the device again; if you have lost track of it, restart the
+  provisioning session to get a fresh one printed.

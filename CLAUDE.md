@@ -32,6 +32,27 @@ application-layer encryption on top of WPA2. Full design rationale is in
   level. **Not yet verified on a real phone's screen** — see
   `docs/ARCHITECTURE.md` section 3 for exactly what is and is not
   confirmed.
+- `/api/provision` hardening (known DoS finding, see project notes doc):
+  per-source-IP rate limiting (`PROVISION_RATE_LIMIT_MAX_ATTEMPTS` in
+  `device/app.py`) plus a one-time setup PIN, shown only on the device's
+  own screen and never served by any API endpoint (`device/
+  provisioning_session.py`, `device/qr_display.py`), required on every
+  `/api/provision` call. Built and tested. This closes the gap for an
+  attacker who never had physical access to the device; it does not,
+  and architecturally cannot, defend against someone who can see the
+  device's own screen, since they read the same PIN a real technician
+  would — see `docs/ARCHITECTURE.md`'s trust-model section for why.
+  Not yet verified on real hardware beyond what `scripts/demo.sh`
+  exercises.
+- `systemd/teton-provisioning.service`: a unit for running
+  `device/app.py` under systemd with `Restart=on-failure`, validated
+  with `systemd-analyze verify` and covered by
+  `tests/test_systemd_unit.py`. Per-machine config (currently just the
+  Wi-Fi interface name) is deliberately kept out of the unit itself, in
+  an optional `EnvironmentFile=` (`systemd/teton-provisioning.env.example`),
+  so the same unit ships unchanged across a fleet image — see
+  `docs/ARCHITECTURE.md` section 6. Not yet installed/tested on the
+  actual Teton device hardware, only syntax-checked.
 
 ## Commands
 
