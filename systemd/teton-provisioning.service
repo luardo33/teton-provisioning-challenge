@@ -10,14 +10,40 @@ Wants=NetworkManager.service
 Type=simple
 
 # EDIT THIS to wherever you actually cloned the repo on this machine
-# (see README.md's "Installing as a systemd service" section).
+# (see README.md's "Installing as a systemd service" section). In a
+# real BSP image this path is fixed by whatever installs the package
+# (a Yocto recipe, say), not something edited by hand per unit; this
+# placeholder is for the manual-install path this repo actually ships.
 WorkingDirectory=/opt/teton-provisioning-challenge/device
 ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/app.py
 
-# EDIT THIS to match your Wi-Fi adapter's real interface name
-# (nmcli device status, see README.md).
-Environment=TETON_WIFI_INTERFACE=wlan0
+# TETON_SIMULATE=0 is the one setting baked into the unit itself: a
+# packaged, production build of this service always drives the real
+# nmcli calls, never the simulate-mode logging stand-in. That is a
+# build-time truth, the same for every unit, not something that should
+# vary machine to machine.
 Environment=TETON_SIMULATE=0
+
+# Everything that genuinely varies per physical unit (today, just the
+# Wi-Fi interface name) is deliberately NOT hardcoded here. systemd
+# does not inherit a shell's `export`ed variables (nothing from a
+# terminal session reaches a process it starts), and the unit file
+# itself should be identical across a whole fleet image, so per-unit
+# values live in a separate file instead of requiring a hand-edited
+# copy of this file on every machine:
+#
+#   sudo cp systemd/teton-provisioning.env.example /etc/teton-provisioning.env
+#   sudo nano /etc/teton-provisioning.env   # set TETON_WIFI_INTERFACE
+#
+# The leading "-" makes this optional: if the file is missing, the
+# service still starts with just the Environment= default above (and
+# app.py's own built-in default of "wlan0"). In a real BSP build, a
+# Yocto recipe ships this .service file as-is, unchanged across every
+# device, and /etc/teton-provisioning.env lives on the persistent/data
+# partition rather than inside the rootfs slot a RAUC update replaces,
+# so a per-unit override survives an OTA update instead of being wiped
+# by it. See docs/ARCHITECTURE.md section 6 for the rest of that story.
+EnvironmentFile=-/etc/teton-provisioning.env
 
 # nmcli needs root for most operations here, and so does binding the
 # captive-portal listener's port 80 (see README.md and

@@ -12,10 +12,18 @@ import shutil
 import subprocess
 
 UNIT_PATH = os.path.join(os.path.dirname(__file__), "..", "systemd", "teton-provisioning.service")
+ENV_EXAMPLE_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "systemd", "teton-provisioning.env.example"
+)
 
 
 def _read_unit() -> str:
     with open(UNIT_PATH, encoding="utf-8") as f:
+        return f.read()
+
+
+def _read_env_example() -> str:
+    with open(ENV_EXAMPLE_PATH, encoding="utf-8") as f:
         return f.read()
 
 
@@ -47,6 +55,33 @@ def test_waits_for_networkmanager():
 def test_runs_as_root_matching_nmcli_and_port_80_requirements():
     unit = _read_unit()
     assert "User=root" in unit
+
+
+def test_production_default_is_not_simulate_mode():
+    """A packaged, production unit must default to driving the real
+    nmcli calls. Simulate mode is a bench-diagnostics override that
+    belongs in the per-unit env file (see
+    test_interface_name_is_not_hardcoded_in_the_shipped_unit below),
+    never the baked-in default."""
+    unit = _read_unit()
+    assert "Environment=TETON_SIMULATE=0" in unit
+
+
+def test_interface_name_is_not_hardcoded_in_the_shipped_unit():
+    """Regression guard for the original design: this unit used to
+    hardcode Environment=TETON_WIFI_INTERFACE=wlan0 and told the
+    installer to hand-edit it per machine. That does not survive being
+    packaged once (a Yocto recipe shipping one .service file for an
+    entire fleet image), so the interface name must come from the
+    optional per-unit EnvironmentFile instead, not be baked in here."""
+    unit = _read_unit()
+    assert "Environment=TETON_WIFI_INTERFACE" not in unit
+    assert "EnvironmentFile=-/etc/teton-provisioning.env" in unit
+
+
+def test_env_example_file_exists_and_documents_the_interface_variable():
+    assert os.path.isfile(ENV_EXAMPLE_PATH)
+    assert "TETON_WIFI_INTERFACE=" in _read_env_example()
 
 
 def test_systemd_itself_accepts_the_unit_file():
