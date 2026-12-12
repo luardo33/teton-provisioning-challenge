@@ -1,14 +1,13 @@
 """
-scripts/build_deb.sh is the one piece of this repo actually buildable
-and installable end to end in an ordinary CI/sandbox environment (no
-Docker Hub, no real Wi-Fi hardware needed, dpkg-deb ships with every
-Ubuntu by default) — so beyond the usual syntax check, this suite
-actually builds the package and runs it through a real
-install / remove / purge cycle with dpkg, the same way a reviewer
-would, and checks the properties that would otherwise silently break
-the "optional, reversible install" story: that the unit file needs no
-editing, that a plain remove keeps /etc/teton-provisioning.env, and
-that a purge leaves nothing behind.
+scripts/build_deb.sh is buildable and installable end to end in an
+ordinary CI/sandbox environment, with no real Wi-Fi hardware needed,
+since dpkg-deb ships with every Ubuntu by default — so beyond the usual
+syntax check, this suite actually builds the package and runs it
+through a real install / remove / purge cycle with dpkg, the same way a
+reviewer would, and checks the properties that would otherwise silently
+break the "optional, reversible install" story: that the unit file
+needs no editing, that a plain remove keeps
+/etc/teton-provisioning.env, and that a purge leaves nothing behind.
 """
 
 import os

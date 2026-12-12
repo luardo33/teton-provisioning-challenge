@@ -78,34 +78,6 @@ Python CLI), then runs the automated test suite. `evidence/` also has a
 sample QR code (`sample_pairing_qr.png`) from one of these runs, the
 same one a technician would scan with their phone.
 
-### Optional: the same simulated demo in Docker
-
-If you would rather not install Python/Node dependencies on your own
-machine just to review this, a `Dockerfile` is provided that runs the
-exact same `scripts/demo.sh` above, with no manual setup:
-
-```bash
-docker build -t teton-provisioning-review .
-docker run --rm teton-provisioning-review
-```
-
-This is purely a review-environment convenience and does not change or
-touch the provisioning protocol itself: it still runs in simulate mode
-(no real Wi-Fi radio exists inside a container), the same constraint
-the manual `./scripts/demo.sh` run above is already under. The standard
-Ubuntu machine instructions above and in the next section remain the
-primary, literal way to reproduce this demo, including the only way to
-show a real Wi-Fi connection being established (constraint 2 of the
-brief). **Note:** I was not able to actually build and run this image
-myself — the sandbox I used for this project's AI-assisted development
-blocks outbound connections to Docker Hub, so the image pull itself
-could not be tested from there. The Dockerfile has been reviewed
-carefully and a static test suite (`tests/test_dockerfile.py`) checks
-it for the mistakes that would matter most (simulate mode pinned on,
-the right entrypoint, `curl` present for the debug PIN endpoint), but
-if it fails to build for you, the commands above under "Quick start"
-are the verified fallback.
-
 ## Running the real thing, on real Ubuntu hardware
 
 ### Hardware requirements

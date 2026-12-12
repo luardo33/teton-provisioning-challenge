@@ -67,12 +67,6 @@ application-layer encryption on top of WPA2. Full design rationale is in
   debhelper) packaging only `device/` plus the systemd unit and env
   file, as one more optional, fully reversible install path alongside
   the manual `cp` steps and plain `python3 app.py` — see README.md.
-- `Dockerfile`: optional review convenience, runs `scripts/demo.sh` in
-  simulate mode with no manual dependency install — never a substitute
-  for the bare-metal path, see README.md. **Not actually build-tested**:
-  the sandbox used for this project's AI-assisted development cannot
-  reach Docker Hub, so only static review and `tests/test_dockerfile.py`
-  back it. Build it yourself before relying on it.
 
 ## Commands
 
