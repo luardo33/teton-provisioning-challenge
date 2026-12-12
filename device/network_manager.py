@@ -110,7 +110,12 @@ class NetworkManager:
     # -- joining the real network -----------------------------------------
 
     def connect_to_network(
-        self, interface: str, ssid: str, password: str, timeout_s: float = 25.0
+        self,
+        interface: str,
+        ssid: str,
+        password: str,
+        timeout_s: float = 25.0,
+        scan_timeout_s: float = 15.0,
     ) -> bool:
         """Join the target Wi-Fi network as a client using the given credentials.
 
@@ -118,9 +123,26 @@ class NetworkManager:
         within timeout_s, False otherwise. Credentials are passed to nmcli
         as process arguments, never written to a world-readable file, and
         never logged.
+
+        The radio was just running in AP mode (start_access_point /
+        stop_access_point). NetworkManager's scan cache is stale right
+        after that switch, so an immediate "device wifi connect" can fail
+        with "no network with SSID found" even though the target network
+        is reachable and the credentials are correct. Rather than guessing
+        a fixed number of retries, this waits for the condition that
+        actually matters: the target SSID showing up in a fresh scan,
+        bounded by scan_timeout_s, before attempting to join at all.
         """
-        logger.info("Joining target network ssid=%s on interface=%s", ssid, interface)
+        logger.info("Joining target network on interface=%s", interface)
         self._run(["connection", "delete", TARGET_CONNECTION_NAME])
+
+        if not self.simulate:
+            if not self._wait_for_ssid(interface, ssid, scan_timeout_s):
+                logger.error(
+                    "Gave up waiting for ssid to appear in scan results after %.0fs",
+                    scan_timeout_s,
+                )
+                return False
 
         result = self._run(
             [
@@ -145,10 +167,32 @@ class NetworkManager:
             return True
 
         if result.returncode != 0:
-            logger.error("Failed to join target network: %s", result.stderr)
+            logger.error("Failed to join target network: %s", result.stderr.strip())
             return False
 
         return self._wait_for_active(timeout_s)
+
+    def _wait_for_ssid(
+        self, interface: str, ssid: str, scan_timeout_s: float, poll_interval_s: float = 1.5
+    ) -> bool:
+        """Rescan until the given ssid shows up, or scan_timeout_s runs out.
+
+        Right after stop_access_point(), the radio's scan list still
+        reflects AP mode. A rescan request can also be rejected with
+        "too soon" if one just ran on this interface; that is not fatal,
+        it just means the next poll below will pick up whatever the
+        radio already found in the meantime.
+        """
+        deadline = time.time() + scan_timeout_s
+        self._run(["device", "wifi", "rescan", "ifname", interface])
+        while time.time() < deadline:
+            result = self._run(["-t", "-f", "SSID", "device", "wifi", "list", "ifname", interface])
+            seen = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+            if ssid in seen:
+                return True
+            time.sleep(poll_interval_s)
+            self._run(["device", "wifi", "rescan", "ifname", interface])
+        return False
 
     def _wait_for_active(self, timeout_s: float) -> bool:
         deadline = time.time() + timeout_s
