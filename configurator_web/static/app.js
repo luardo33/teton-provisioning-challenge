@@ -80,9 +80,22 @@ const submitBtn = document.getElementById("submit-btn");
 const form = document.getElementById("wifi-form");
 const statusSection = document.getElementById("step-status");
 const statusText = document.getElementById("status-text");
+const passwordInput = document.getElementById("password");
+const togglePasswordBtn = document.getElementById("toggle-password");
 
 confirmCheckbox.addEventListener("change", () => {
   submitBtn.disabled = !confirmCheckbox.checked;
+});
+
+// Lets the technician see the Wi-Fi password they are typing, the same way
+// most Wi-Fi join dialogs do, so a typo (the actual cause of more than one
+// failed join while testing this) is caught before submitting rather than
+// after the device reports it could not connect.
+togglePasswordBtn.addEventListener("click", () => {
+  const showing = passwordInput.type === "text";
+  passwordInput.type = showing ? "password" : "text";
+  togglePasswordBtn.textContent = showing ? "Show" : "Hide";
+  togglePasswordBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
 });
 
 async function init() {

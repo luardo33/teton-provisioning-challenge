@@ -27,7 +27,10 @@
         <input type="text" id="ssid" name="ssid" autocomplete="off" required />
 
         <label for="password">Password</label>
-        <input type="password" id="password" name="password" autocomplete="off" required />
+        <div class="password-field">
+          <input type="password" id="password" name="password" autocomplete="off" required />
+          <button type="button" id="toggle-password" class="toggle-password-btn" aria-label="Show password">Show</button>
+        </div>
 
         <button type="submit" id="submit-btn" disabled>Connect device</button>
       </form>
