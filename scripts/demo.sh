@@ -30,13 +30,16 @@ echo "=== Teton provisioning demo (simulate mode) ==="
 echo "Started: $(date -u --iso-8601=seconds)"
 echo
 
-echo "--- Generating a fresh self-signed TLS cert for this run ---"
-(cd device && python3 gen_cert.py)
-echo
-
 echo "--- Starting device server (simulate mode, no real nmcli/hostapd calls) ---"
+echo "(app.py generates its own TLS cert on startup, no separate step needed)"
 export TETON_SIMULATE=1
 export TETON_WIFI_INTERFACE=wlan0
+# The captive-portal HTTP listener binds port 80 and needs root on real
+# hardware. This sandbox run has no real phone to trigger it anyway (the
+# whole point of the captive portal is an OS-level connectivity probe,
+# which does not exist here), so it is disabled rather than left to fail
+# with a permission error on every run.
+export TETON_CAPTIVE_PORT=0
 (cd device && python3 app.py) &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
