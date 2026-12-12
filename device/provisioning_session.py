@@ -12,12 +12,19 @@ State machine:
     IDLE -> AP_UP -> WAITING_FOR_CREDENTIALS -> CONNECTING -> CONNECTED
                                               `-> FAILED
 
+A real device must only run this flow when it actually needs
+provisioning (first boot with no saved facility-network credentials, or
+after a factory reset), not on every boot once it is already on the
+network. See PROVISIONED_MARKER_PATH below and
+systemd/teton-provisioning.service's ConditionPathExists=, which is the
+mechanism that enforces this at the systemd level.
 """
 
 from __future__ import annotations
 
 import enum
 import logging
+import os
 import secrets
 import string
 import threading
@@ -33,6 +40,37 @@ import qr_display
 from network_manager import ApConfig, NetworkManager
 
 logger = logging.getLogger("teton.session")
+
+# Written once this device has actually joined a real network (see
+# _connect_in_background's success branch). Its only consumer is
+# systemd/teton-provisioning.service's ConditionPathExists=!<this path>,
+# which skips starting the provisioning server on every later boot once
+# a device is already on the network, and runs it again after
+# scripts/factory_reset.sh removes this file. The path is deliberately
+# a fixed, literal value, not an env-var override like
+# TETON_WIFI_INTERFACE: systemd's Condition= directives are evaluated
+# before EnvironmentFile=/Environment= are applied to the service's own
+# process, so a path here that could vary per machine would silently
+# stop matching what the unit file checks.
+#
+# DEFAULT_PROVISIONED_MARKER_PATH is the actual shipped value: the one
+# that must match the literal hardcoded path in
+# systemd/teton-provisioning.service's ConditionPathExists= and in
+# scripts/factory_reset.sh (see tests/test_systemd_unit.py and
+# tests/test_factory_reset_script.py). It is never overridden, by an
+# env var or by a test, so those consistency checks stay meaningful
+# regardless of what any individual test or script run does with
+# PROVISIONED_MARKER_PATH below.
+#
+# PROVISIONED_MARKER_PATH is the live, operational path the running
+# code actually reads and writes. Every test gets it replaced with a
+# throwaway tmp_path by an autouse fixture (tests/conftest.py), so the
+# suite never touches the real filesystem path; TETON_PROVISIONED_MARKER
+# lets a real run (demo.sh, a container) do the same outside pytest.
+DEFAULT_PROVISIONED_MARKER_PATH = "/var/lib/teton-provisioning/provisioned"
+PROVISIONED_MARKER_PATH = os.environ.get(
+    "TETON_PROVISIONED_MARKER", DEFAULT_PROVISIONED_MARKER_PATH
+)
 
 
 class State(str, enum.Enum):
@@ -241,6 +279,7 @@ class ProvisioningSession:
             self.state = State.CONNECTED
             self._last_ip = self._nm.current_ip_address(self.interface)
             logger.info("Connected to target network, ip=%s", self._last_ip)
+            self._mark_provisioned()
         else:
             self._error = f"Could not join '{ssid}'. Check the password and try again."
             logger.error(self._error)
@@ -257,6 +296,24 @@ class ProvisioningSession:
             # that lands between the two never reports FAILED while the
             # technician's phone still has no way to reach this device.
             self.state = State.FAILED
+
+    def _mark_provisioned(self) -> None:
+        """Writes PROVISIONED_MARKER_PATH so a future boot of this same
+        device skips straight past the provisioning flow (see that
+        constant's own docstring). Never raises: a device that joined
+        the real network successfully must not be treated as having
+        failed just because this bookkeeping write hit a permissions or
+        missing-directory problem, the same defensive stance as
+        NetworkManager.enable_captive_dns."""
+        try:
+            marker_dir = os.path.dirname(PROVISIONED_MARKER_PATH)
+            if marker_dir:
+                os.makedirs(marker_dir, exist_ok=True)
+            with open(PROVISIONED_MARKER_PATH, "w", encoding="utf-8") as f:
+                f.write(f"{self.device_id}\n")
+            logger.info("Wrote provisioned marker at %s", PROVISIONED_MARKER_PATH)
+        except OSError as exc:
+            logger.warning("Could not write provisioned marker at %s: %s", PROVISIONED_MARKER_PATH, exc)
 
     def status(self) -> dict:
         return {

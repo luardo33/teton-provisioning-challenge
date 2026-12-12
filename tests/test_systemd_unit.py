@@ -10,6 +10,10 @@ else (see CLAUDE.md's quality gates).
 import os
 import shutil
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
+import provisioning_session  # noqa: E402
 
 UNIT_PATH = os.path.join(os.path.dirname(__file__), "..", "systemd", "teton-provisioning.service")
 ENV_EXAMPLE_PATH = os.path.join(
@@ -82,6 +86,18 @@ def test_interface_name_is_not_hardcoded_in_the_shipped_unit():
 def test_env_example_file_exists_and_documents_the_interface_variable():
     assert os.path.isfile(ENV_EXAMPLE_PATH)
     assert "TETON_WIFI_INTERFACE=" in _read_env_example()
+
+
+def test_only_starts_when_not_already_provisioned():
+    """The service must not relaunch the setup AP on every boot of an
+    already-provisioned device; see provisioning_session.py's
+    PROVISIONED_MARKER_PATH and scripts/factory_reset.sh. The path here
+    is necessarily a literal (systemd's Condition= directives cannot
+    read EnvironmentFile=/Environment=), so this test is what actually
+    catches the unit file and the Python default drifting apart."""
+    unit = _read_unit()
+    expected = f"ConditionPathExists=!{provisioning_session.DEFAULT_PROVISIONED_MARKER_PATH}"
+    assert expected in unit
 
 
 def test_systemd_itself_accepts_the_unit_file():

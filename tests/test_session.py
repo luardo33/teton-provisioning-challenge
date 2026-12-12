@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
 import pytest
 import crypto_utils as crypto
+import provisioning_session
 from provisioning_session import ProvisioningSession, State
 
 
@@ -305,3 +306,59 @@ def test_start_uses_the_real_ap_ip_instead_of_the_hardcoded_default(monkeypatch)
     pairing = session.start()
 
     assert pairing.server_url == "https://10.42.0.1:8443"
+
+
+# -- provisioned marker: what lets systemd/teton-provisioning.service
+# skip starting on every later boot once a device is already on the
+# network (see ConditionPathExists= in the unit file)
+
+
+def test_successful_join_writes_the_provisioned_marker(tmp_path, monkeypatch):
+    marker_path = tmp_path / "provisioned"
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(marker_path))
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert session.state == State.CONNECTED
+    assert marker_path.read_text().strip() == session.device_id
+
+
+def test_a_failed_join_does_not_write_the_provisioned_marker(monkeypatch, tmp_path):
+    marker_path = tmp_path / "provisioned"
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(marker_path))
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
+    _wait_for_state(session, {State.FAILED})
+
+    assert session.state == State.FAILED
+    assert not marker_path.exists()
+
+
+def test_marker_write_failure_is_logged_not_raised(monkeypatch, caplog):
+    """A device that genuinely joined the real network must not be
+    reported as failed just because this bookkeeping write could not
+    happen (missing directory, read-only filesystem, permissions)."""
+    # A path with a parent that cannot exist (nested under a file, not a
+    # directory) reliably fails os.makedirs/open the same way a
+    # permissions problem would, without needing an actual read-only
+    # mount in the test environment.
+    monkeypatch.setattr(
+        provisioning_session, "PROVISIONED_MARKER_PATH", "/dev/null/not-a-real-directory/provisioned"
+    )
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with caplog.at_level("WARNING", logger="teton.session"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
+        _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert session.state == State.CONNECTED
+    assert "Could not write provisioned marker" in caplog.text

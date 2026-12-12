@@ -6,6 +6,21 @@ Description=Teton Device Wi-Fi provisioning server
 After=network.target NetworkManager.service
 Wants=NetworkManager.service
 
+# This service must only run while the device actually needs
+# provisioning: first boot with no saved facility-network credentials,
+# or right after a factory reset (see scripts/factory_reset.sh). Once
+# device/provisioning_session.py records a successful join by writing
+# this marker file, systemd skips starting the unit on every later
+# boot (logged as "skipped", not a failure) instead of relaunching the
+# setup AP on a device that is already on the real network. This path
+# is intentionally a literal value here, not an environment variable:
+# ConditionPathExists= is evaluated before EnvironmentFile=/Environment=
+# are applied to the service's own process, so it cannot read from
+# those. It must match provisioning_session.PROVISIONED_MARKER_PATH's
+# default exactly; tests/test_systemd_unit.py checks the two stay in
+# sync.
+ConditionPathExists=!/var/lib/teton-provisioning/provisioned
+
 [Service]
 Type=simple
 
