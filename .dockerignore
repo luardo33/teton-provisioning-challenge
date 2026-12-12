@@ -1,0 +1,11 @@
+.git
+.gitignore
+evidence/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+device/device.crt
+device/device.key
+device/pairing_qr.png
+Dockerfile
+.dockerignore
