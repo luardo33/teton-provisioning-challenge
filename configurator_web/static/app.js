@@ -54,11 +54,15 @@ async function deriveSessionKey(sharedSecretBytes) {
   return crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-async function encryptPayload(aesKey, obj) {
+async function encryptPayload(aesKey, obj, associatedData) {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(obj));
+  // additionalData is authenticated but not encrypted: matches
+  // device/crypto_utils.py's associated_data, set to the device_id so
+  // this envelope only decrypts against the one device it was built
+  // for, not any other device waiting for setup at the same time.
   const ciphertextBuf = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: nonce, tagLength: 128 },
+    { name: "AES-GCM", iv: nonce, additionalData: associatedData, tagLength: 128 },
     aesKey,
     plaintext
   );
@@ -71,6 +75,7 @@ async function encryptPayload(aesKey, obj) {
 // -- app state ---------------------------------------------------------
 
 let devicePublicKeyBytes = null;
+let deviceId = null;
 let configuratorPrivateKey = null;
 let configuratorPublicKeyBytes = null;
 
@@ -103,16 +108,34 @@ async function init() {
   const data = await res.json();
   fingerprintEl.textContent = data.pubkey_fp;
   devicePublicKeyBytes = b64urlDecode(data.pubkey);
+  deviceId = data.device_id;
 
   configuratorPrivateKey = crypto.getRandomValues(new Uint8Array(32));
   configuratorPublicKeyBytes = nacl.scalarMult.base(configuratorPrivateKey);
 }
 
 async function pollStatus() {
-  for (let i = 0; i < 30; i++) {
+  // The device always tears down this setup network partway through,
+  // win or lose: either it is leaving to join the facility Wi-Fi, or
+  // the join failed and it is restarting this same AP so the form can
+  // be tried again. Either way the phone drops this connection for a
+  // few seconds. A single failed fetch is expected mid-attempt, not a
+  // final answer, so keep polling through it instead of giving up on
+  // the first one. Only a connection that never comes back is reported
+  // as the honest, ambiguous case below.
+  let sawFailure = false;
+  for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    const res = await fetch("/api/status");
-    const data = await res.json();
+
+    let data;
+    try {
+      const res = await fetch("/api/status");
+      data = await res.json();
+    } catch (err) {
+      sawFailure = true;
+      continue;
+    }
+
     if (data.state === "connected") {
       statusText.textContent = `Connected. Device IP: ${data.ip}`;
       statusText.className = "ok";
@@ -121,10 +144,20 @@ async function pollStatus() {
     if (data.state === "failed") {
       statusText.textContent = data.error || "Connection failed. Check the password and try again.";
       statusText.className = "error";
+      // The device's setup AP is back up for another attempt, let the
+      // technician resubmit without reloading the page.
+      submitBtn.disabled = false;
       return;
     }
   }
-  statusText.textContent = "Still working, this is taking longer than expected.";
+
+  if (sawFailure) {
+    statusText.textContent =
+      "Lost connection to the device's setup network and it did not come back. That is expected if it joined your facility Wi-Fi; check the device itself, or look for it on your facility network, to confirm.";
+    statusText.className = "warn";
+  } else {
+    statusText.textContent = "Still working, this is taking longer than expected.";
+  }
 }
 
 form.addEventListener("submit", async (ev) => {
@@ -136,7 +169,11 @@ form.addEventListener("submit", async (ev) => {
 
   const sharedSecret = nacl.scalarMult(configuratorPrivateKey, devicePublicKeyBytes);
   const aesKey = await deriveSessionKey(sharedSecret);
-  const envelope = await encryptPayload(aesKey, { ssid, password });
+  const envelope = await encryptPayload(
+    aesKey,
+    { ssid, password },
+    new TextEncoder().encode(deviceId)
+  );
 
   statusSection.classList.remove("hidden");
   statusText.textContent = "Sending credentials...";
@@ -155,6 +192,7 @@ form.addEventListener("submit", async (ev) => {
     const err = await res.json().catch(() => ({}));
     statusText.textContent = err.error || "Could not reach the device.";
     statusText.className = "error";
+    submitBtn.disabled = false;
     return;
   }
 
