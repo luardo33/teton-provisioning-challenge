@@ -20,6 +20,7 @@ import enum
 import logging
 import secrets
 import string
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -60,6 +61,7 @@ class ProvisioningSession:
     state: State = field(default=State.IDLE, init=False)
     _keypair: crypto.KeyPair = field(init=False)
     _ap_password: str = field(init=False)
+    _ap_ssid: Optional[str] = field(default=None, init=False)
     _session_key: Optional[bytes] = field(default=None, init=False)
     _error: Optional[str] = field(default=None, init=False)
     _last_ip: Optional[str] = field(default=None, init=False)
@@ -74,6 +76,7 @@ class ProvisioningSession:
     def start(self, ap_ip: str = "192.168.4.1") -> qr_display.PairingInfo:
         """Bring up the temporary AP and return the pairing info for the QR."""
         ap_ssid = f"Teton-Setup-{self.device_id.split('-')[-1]}"
+        self._ap_ssid = ap_ssid
         self._nm.start_access_point(
             ApConfig(interface=self.interface, ssid=ap_ssid, passphrase=self._ap_password)
         )
@@ -94,6 +97,8 @@ class ProvisioningSession:
             time.sleep(0.5)
         else:
             logger.warning("Could not read the AP's real IP, falling back to %s", ap_ip)
+
+        self._nm.enable_captive_dns(ap_ip)
 
         pairing = qr_display.PairingInfo(
             device_id=self.device_id,
@@ -121,15 +126,37 @@ class ProvisioningSession:
         envelope is {"nonce": ..., "ciphertext": ...} produced by the
         configurator using the session key derived from
         (configurator_private_key, our_public_key).
+
+        This returns as soon as the credentials are decrypted, before
+        touching the network at all. On real hardware, stopping this
+        device's own AP happens as part of the network switch below, and
+        that AP is what carries this very HTTP request: finishing the
+        switch before answering means trying to send the response over a
+        connection the device just tore down, which is exactly what used
+        to leave the configurator's page stuck on "Sending credentials..."
+        indefinitely. The actual AP teardown and target-network join now
+        happen in a background thread, started below, and the
+        configurator is expected to learn the outcome from GET
+        /api/status instead (see app.js's pollStatus()), which tolerates
+        losing its connection once the AP it was polling over goes away.
+
+        Accepted from WAITING_FOR_CREDENTIALS (the normal first attempt)
+        and also from FAILED: a failed join restarts this same AP (see
+        _connect_in_background), so the technician can land back on this
+        page and submit corrected credentials without restarting the
+        whole process.
         """
-        if self.state != State.WAITING_FOR_CREDENTIALS:
+        if self.state not in (State.WAITING_FOR_CREDENTIALS, State.FAILED):
             raise RuntimeError(f"Not expecting credentials in state {self.state}")
 
+        self._error = None
         peer_pub: X25519PublicKey = crypto.public_key_from_b64(configurator_pubkey_b64)
         self._session_key = crypto.derive_session_key(self._keypair.private_key, peer_pub)
 
         try:
-            payload = crypto.decrypt_payload(self._session_key, envelope)
+            payload = crypto.decrypt_payload(
+                self._session_key, envelope, associated_data=self.device_id.encode()
+            )
         except Exception as exc:  # noqa: BLE001 - we want to report any decrypt failure
             self.state = State.FAILED
             self._error = "Could not decrypt credentials. Check the pairing code and retry."
@@ -141,19 +168,52 @@ class ProvisioningSession:
         logger.info("Credentials received for target ssid=%s", ssid)
 
         self.state = State.CONNECTING
+        threading.Thread(
+            target=self._connect_in_background, args=(ssid, password), daemon=True
+        ).start()
+        return {"status": "connecting"}
+
+    def _connect_in_background(self, ssid: str, password: str) -> None:
+        """Tears down the AP and joins the target network, off the request
+        thread. The short delay first is a pragmatic gap, not a
+        guarantee: it gives the "connecting" HTTP response above a
+        moment to actually leave over the AP before this takes it down.
+        Most Wi-Fi chips cannot run AP and client mode on the same radio
+        at once, so there is no way to verify the target credentials
+        before giving up this device's own AP; this is the same
+        constraint balena's wifi-connect documents for the same reason.
+        Their answer, used here too: don't try to verify beforehand,
+        detect the failure after, and recover from it by bringing the
+        AP back up for another attempt instead of leaving the technician
+        stuck without even knowing why.
+        """
+        if not self.simulate:
+            time.sleep(0.5)
+
         self._nm.stop_access_point()
+        self._nm.disable_captive_dns()
         success = self._nm.connect_to_network(self.interface, ssid, password)
 
         if success:
             self.state = State.CONNECTED
             self._last_ip = self._nm.current_ip_address(self.interface)
-            logger.info("Connected to %s, ip=%s", ssid, self._last_ip)
-            return {"status": "connected", "ip": self._last_ip}
+            logger.info("Connected to target network, ip=%s", self._last_ip)
         else:
-            self.state = State.FAILED
             self._error = f"Could not join '{ssid}'. Check the password and try again."
             logger.error(self._error)
-            return {"status": "failed", "error": self._error}
+            logger.info("Restarting setup AP %s so the technician can retry", self._ap_ssid)
+            self._nm.start_access_point(
+                ApConfig(interface=self.interface, ssid=self._ap_ssid, passphrase=self._ap_password)
+            )
+            restart_ip = self._nm.current_ip_address(self.interface)
+            if restart_ip:
+                self._nm.enable_captive_dns(restart_ip)
+            else:
+                logger.warning("Could not read the restarted AP's IP, captive-portal DNS hijack skipped")
+            # Only flip to FAILED once the AP is back up, so a status poll
+            # that lands between the two never reports FAILED while the
+            # technician's phone still has no way to reach this device.
+            self.state = State.FAILED
 
     def status(self) -> dict:
         return {

@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
@@ -12,12 +13,23 @@ def _configurator_send(session: ProvisioningSession, pairing_pubkey_b64: str, cr
     """Helper that plays the configurator's role using the real crypto
     primitives, independent of provisioning_session.py's own key, to make
     sure the test is an honest two-party simulation and not just calling
-    internal methods."""
+    internal methods. Binds the envelope to session.device_id, same as
+    app.js/configurator_cli.py do, since receive_credentials() now
+    requires that to match for decryption to succeed."""
     configurator = crypto.KeyPair.generate()
     device_pub = crypto.public_key_from_b64(pairing_pubkey_b64)
     session_key = crypto.derive_session_key(configurator.private_key, device_pub)
-    envelope = crypto.encrypt_payload(session_key, creds)
+    envelope = crypto.encrypt_payload(session_key, creds, associated_data=session.device_id.encode())
     return session.receive_credentials(configurator.public_bytes_b64(), envelope)
+
+
+def _wait_for_state(session: ProvisioningSession, target_states, timeout_s: float = 3.0):
+    """receive_credentials() now finishes the actual network switch on a
+    background thread, so tests that care about the final outcome have
+    to wait for it rather than checking session.state right away."""
+    deadline = time.time() + timeout_s
+    while session.state not in target_states and time.time() < deadline:
+        time.sleep(0.02)
 
 
 def test_full_provisioning_flow_simulated():
@@ -32,9 +44,36 @@ def test_full_provisioning_flow_simulated():
         session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "hunter2hunter2"}
     )
 
-    assert result["status"] == "connected"
+    # receive_credentials() returns right away now: the actual network
+    # switch runs in the background, specifically so this response is
+    # never stuck trying to travel over an AP the device is about to
+    # tear down (see provisioning_session.py's docstring for why).
+    assert result == {"status": "connecting"}
+
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
     assert session.state == State.CONNECTED
     assert session.status()["ip"] is not None
+
+
+def test_receive_credentials_returns_before_the_network_switch_finishes():
+    """Regression test for the frozen-page bug: this used to block inside
+    the request handler for the whole network switch, which on real
+    hardware meant trying to send this very response over a connection
+    the device had already torn down by the time it was ready to
+    answer. It must return immediately instead."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    start = time.time()
+    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "x", "password": "y"})
+    elapsed = time.time() - start
+
+    assert result == {"status": "connecting"}
+    assert elapsed < 0.3
+
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+    assert session.state == State.CONNECTED
 
 
 def test_receiving_credentials_before_start_raises():
@@ -56,11 +95,142 @@ def test_garbled_envelope_moves_session_to_failed():
     assert session.state == State.FAILED
 
 
+def test_credentials_encrypted_for_a_different_device_id_are_rejected():
+    """The envelope is now bound to device_id as AES-GCM associated data.
+    An envelope built for some other device_id must fail to decrypt here,
+    even with an otherwise correct session key, the same way a tampered
+    ciphertext does."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    configurator = crypto.KeyPair.generate()
+    session_key = crypto.derive_session_key(
+        configurator.private_key, crypto.public_key_from_b64(pairing.pubkey_b64)
+    )
+    envelope = crypto.encrypt_payload(
+        session_key, {"ssid": "x", "password": "y"}, associated_data=b"some-other-device"
+    )
+
+    with pytest.raises(Exception):
+        session.receive_credentials(configurator.public_bytes_b64(), envelope)
+    assert session.state == State.FAILED
+
+
 def test_pairing_response_never_exposes_private_key():
     session = ProvisioningSession(interface="wlan0", simulate=True)
     session.start()
     response = session.pairing_response()
     assert set(response.keys()) == {"device_id", "pubkey", "pubkey_fp"}
+
+
+def test_failed_join_restarts_the_ap_so_the_technician_can_retry(monkeypatch):
+    """Regression test: a wrong password used to leave the session in
+    FAILED forever, with the device's own AP already torn down and no
+    way for the technician to even see the error, let alone retry
+    without restarting the whole process. A failed join must bring the
+    setup AP back up (same SSID) and accept a new submission."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    attempts = {"count": 0}
+
+    def flaky_connect(interface, ssid, password, **kwargs):
+        attempts["count"] += 1
+        return attempts["count"] > 1  # first attempt fails, retry succeeds
+
+    ap_restarts = []
+    original_start_ap = session._nm.start_access_point
+
+    def tracking_start_ap(config):
+        ap_restarts.append(config.ssid)
+        return original_start_ap(config)
+
+    monkeypatch.setattr(session._nm, "connect_to_network", flaky_connect)
+    monkeypatch.setattr(session._nm, "start_access_point", tracking_start_ap)
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
+    _wait_for_state(session, {State.FAILED, State.CONNECTED})
+
+    assert session.state == State.FAILED
+    assert "Bunkeren" in session.status()["error"]
+    assert ap_restarts == [pairing.ap_ssid]
+
+    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
+    assert result == {"status": "connecting"}
+
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+    assert session.state == State.CONNECTED
+    assert session.status()["error"] is None
+
+
+def test_receive_credentials_rejected_while_an_attempt_is_already_in_flight():
+    """The FAILED state is now accepted for a retry, but a session that
+    is still CONNECTING (a previous submission's background thread has
+    not finished yet) must still reject a second one."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    session.state = State.CONNECTING
+
+    with pytest.raises(RuntimeError):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "x", "password": "y"})
+
+
+def test_start_enables_captive_dns_for_the_real_ap_ip(monkeypatch):
+    """The DNS hijack has to target whatever IP the AP actually ended up
+    on, not a guessed default, same reasoning as the QR/cert fix above:
+    a phone's captive-portal probe has to land on the real device."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    monkeypatch.setattr(session._nm, "current_ip_address", lambda interface: "10.42.0.1")
+
+    calls = []
+    monkeypatch.setattr(session._nm, "enable_captive_dns", lambda ip: calls.append(ip))
+
+    session.start()
+
+    assert calls == ["10.42.0.1"]
+
+
+def test_failed_join_disables_then_rehijacks_dns_around_the_retry(monkeypatch):
+    """stop_access_point() tears the hijack down with it (nothing should
+    still answer DNS once the AP that served it is gone); restarting the
+    AP for a retry must hijack again, for whatever IP that restarted AP
+    actually gets."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    events = []
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+    monkeypatch.setattr(session._nm, "disable_captive_dns", lambda: events.append("disable"))
+    monkeypatch.setattr(session._nm, "enable_captive_dns", lambda ip: events.append(f"enable:{ip}"))
+    monkeypatch.setattr(session._nm, "current_ip_address", lambda interface: "10.42.0.1")
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
+    _wait_for_state(session, {State.FAILED})
+
+    assert session.state == State.FAILED
+    assert events == ["disable", "enable:10.42.0.1"]
+
+
+def test_failed_join_skips_rehijack_if_the_restarted_ap_ip_is_unknown(monkeypatch, caplog):
+    """Must degrade gracefully (warn, skip) rather than hijack DNS for a
+    None/empty address if current_ip_address() comes back empty right
+    after the AP restart, same caution as the original IP-discovery
+    retry loop in start()."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    calls = []
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+    monkeypatch.setattr(session._nm, "enable_captive_dns", lambda ip: calls.append(ip))
+    monkeypatch.setattr(session._nm, "current_ip_address", lambda interface: None)
+
+    with caplog.at_level("WARNING", logger="teton.session"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
+        _wait_for_state(session, {State.FAILED})
+
+    assert session.state == State.FAILED
+    assert calls == []
+    assert "captive-portal DNS hijack skipped" in caplog.text
 
 
 def test_start_uses_the_real_ap_ip_instead_of_the_hardcoded_default(monkeypatch):
