@@ -106,3 +106,98 @@ def test_connect_to_network_simulate_mode_never_shells_out():
         result = nm.connect_to_network("wlan0", "AnySSID", "pw")
     assert result is True
     run_mock.assert_not_called()
+
+
+# -- logging must never contain the real Wi-Fi password ---------------------
+
+
+def test_real_password_never_appears_in_a_log_line(caplog):
+    """_run() used to log its full nmcli argument list at DEBUG, which
+    includes the real target-network password as a plain positional
+    argument. If DEBUG logging is ever turned on in production, that
+    password would land in the application log verbatim."""
+    nm = NetworkManager(simulate=True)  # simulate mode also logs the args, at INFO
+    secret_password = "CorrectHorseBatteryStaple123"
+    with caplog.at_level("DEBUG", logger="teton.network_manager"):
+        nm._run(["device", "wifi", "connect", "Bunkeren", "password", secret_password, "ifname", "wlo1"])
+
+    assert secret_password not in caplog.text
+    assert "***" in caplog.text
+
+
+def test_redact_for_log_only_touches_the_value_after_password():
+    from network_manager import _redact_for_log
+
+    args = ["device", "wifi", "connect", "Bunkeren", "password", "hunter2", "ifname", "wlo1"]
+    redacted = _redact_for_log(args)
+
+    assert redacted == ["device", "wifi", "connect", "Bunkeren", "password", "***", "ifname", "wlo1"]
+    # Original list is untouched; the real call still needs the real value.
+    assert args[5] == "hunter2"
+
+
+# -- captive-portal DNS hijack: wildcard every lookup on the AP to the device
+
+
+def test_enable_captive_dns_writes_a_wildcard_record(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+        nm.enable_captive_dns("10.42.0.1")
+
+    conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
+    assert conf.read_text() == "address=/#/10.42.0.1\n"
+    reload_mock.assert_called_once()
+
+
+def test_disable_captive_dns_removes_the_file(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_reload_dnsmasq"):
+        nm.enable_captive_dns("10.42.0.1")
+    conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
+    assert conf.exists()
+
+    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+        nm.disable_captive_dns()
+    assert not conf.exists()
+    reload_mock.assert_called_once()
+
+
+def test_disable_captive_dns_is_a_no_op_if_nothing_to_remove(tmp_path, monkeypatch):
+    """Must not raise just because the AP was never hijacked in the first
+    place (e.g. enable_captive_dns itself failed earlier)."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+        nm.disable_captive_dns()
+    reload_mock.assert_not_called()
+
+
+def test_captive_dns_is_simulated_and_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=True)
+    nm.enable_captive_dns("10.42.0.1")
+    nm.disable_captive_dns()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_enable_captive_dns_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    """A read-only or missing parent directory (no root, different distro
+    layout) must degrade to a warning, never crash the provisioning flow."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path / "does" / "not" / "exist"))
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.os.makedirs", side_effect=OSError("Permission denied")):
+        with caplog.at_level("WARNING", logger="teton.network_manager"):
+            nm.enable_captive_dns("10.42.0.1")  # must not raise
+    assert "Could not enable captive-portal DNS hijack" in caplog.text
