@@ -355,6 +355,17 @@ Changes that would be needed:
    verify it against), but the systemd side of that split is implemented
    and tested (`tests/test_systemd_unit.py`), not just described.
 
+   `scripts/build_deb.sh` is a smaller, concrete stand-in for the same
+   idea at a scale this repo can actually build and test: instead of
+   hand-copying files, a reviewer (or a fleet's packaging pipeline) gets
+   one versioned, reversible unit, `sudo apt install`/`remove`/`purge`,
+   with the dependency list, config file (`/etc/teton-provisioning.env`)
+   and systemd lifecycle all declared rather than left to a README's
+   manual steps. It is not the Yocto recipe itself, but the same
+   packaging discipline a recipe would need, already working end to end
+   (`tests/test_build_deb_script.py` builds the package and runs it
+   through a real install/remove/purge cycle with `dpkg`).
+
    The unit is also gated so it only ever runs when a device actually
    needs provisioning:
    `ConditionPathExists=!/var/lib/teton-provisioning/provisioned`, paired

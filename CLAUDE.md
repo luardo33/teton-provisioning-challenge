@@ -56,8 +56,17 @@ application-layer encryption on top of WPA2. Full design rationale is in
   (`ConditionPathExists=!/var/lib/teton-provisioning/provisioned`, set by
   `device/provisioning_session.py` on a real successful join);
   `scripts/factory_reset.sh` reverses this for a demo or a real reset.
-  Not yet installed/tested on the actual Teton device hardware, only
-  syntax-checked.
+  Not yet installed/tested on the actual Teton device hardware: the unit
+  file's own syntax is verified (`systemd-analyze verify`), and
+  `scripts/build_deb.sh`'s install/remove/purge cycle is tested for real
+  with `dpkg`/`apt` (`tests/test_build_deb_script.py`), but neither
+  confirms systemd actually starts, skips, or restarts this specific
+  service correctly on a real boot, since nothing here runs under an
+  actual systemd PID 1.
+- `scripts/build_deb.sh`: builds a `.deb` (plain `dpkg-deb`, no
+  debhelper) packaging only `device/` plus the systemd unit and env
+  file, as one more optional, fully reversible install path alongside
+  the manual `cp` steps and plain `python3 app.py` — see README.md.
 - `Dockerfile`: optional review convenience, runs `scripts/demo.sh` in
   simulate mode with no manual dependency install — never a substitute
   for the bare-metal path, see README.md. **Not actually build-tested**:

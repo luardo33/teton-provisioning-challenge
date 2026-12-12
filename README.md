@@ -241,6 +241,49 @@ profile, and restarts the service immediately rather than waiting for
 the next reboot. See `docs/ARCHITECTURE.md` section 6 for how this maps
 to a real physical reset button.
 
+**Uninstalling the service.** This install touches only three places on
+the system, so removing it is the reverse of the three `cp` steps above,
+nothing is left of it once this runs:
+
+```bash
+sudo systemctl disable --now teton-provisioning.service
+sudo rm /etc/systemd/system/teton-provisioning.service
+sudo rm /etc/teton-provisioning.env
+sudo rm -rf /var/lib/teton-provisioning   # the provisioned marker, if one was written
+sudo systemctl daemon-reload
+```
+
+The service is entirely optional either way: nothing else in this repo
+assumes it is installed, and `python3 app.py` (see above) always works
+on its own, with or without it.
+
+**Or, as a single reversible package instead of hand-copying files.**
+`scripts/build_deb.sh` builds a `.deb` with `dpkg-deb`, which ships with
+every Ubuntu install by default, no extra build tooling to install
+first:
+
+```bash
+./scripts/build_deb.sh
+sudo apt install ./teton-provisioning_1.0.0_all.deb
+```
+
+This installs the exact same `systemd/teton-provisioning.service`
+unchanged (its `WorkingDirectory`/`ExecStart` placeholder already
+matches where the package puts the code), plus
+`/etc/teton-provisioning.env`, which you still edit the same way as
+above. Removing it is a single command, and a plain `remove` keeps your
+edited `/etc/teton-provisioning.env`; only `purge` deletes it along with
+the provisioned marker:
+
+```bash
+sudo apt remove teton-provisioning    # keeps /etc/teton-provisioning.env
+sudo apt purge teton-provisioning     # removes everything, including the env file
+```
+
+This is one more optional path, not a requirement: the manual `cp`
+steps above, this package, and plain `python3 app.py` all run the exact
+same code, pick whichever you prefer.
+
 ### Provision it
 
 **With a phone:** scan the QR code. It should join the network and, best
