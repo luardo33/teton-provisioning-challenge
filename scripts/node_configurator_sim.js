@@ -50,10 +50,14 @@ async function deriveSessionKey(sharedSecretBytes) {
   return crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-async function encryptPayload(aesKey, obj) {
+async function encryptPayload(aesKey, obj, associatedData) {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(obj));
-  const ciphertextBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, tagLength: 128 }, aesKey, plaintext);
+  const ciphertextBuf = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: associatedData, tagLength: 128 },
+    aesKey,
+    plaintext
+  );
   return { nonce: b64urlEncode(nonce), ciphertext: b64urlEncode(new Uint8Array(ciphertextBuf)) };
 }
 
@@ -73,7 +77,11 @@ async function main() {
 
   const sharedSecret = nacl.scalarMult(configuratorPrivateKey, devicePublicKeyBytes);
   const aesKey = await deriveSessionKey(sharedSecret);
-  const envelope = await encryptPayload(aesKey, { ssid: SSID, password: PASSWORD });
+  const envelope = await encryptPayload(
+    aesKey,
+    { ssid: SSID, password: PASSWORD },
+    new TextEncoder().encode(pairData.device_id)
+  );
 
   console.log("[configurator] encrypted envelope (this is what crosses the air):", envelope);
 
