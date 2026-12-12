@@ -96,6 +96,56 @@ def test_wrong_session_key_cannot_decrypt():
         crypto.decrypt_payload(attacker_guess_key, envelope)
 
 
+def test_explicit_salt_matches_the_old_implicit_default():
+    """derive_session_key() used to pass salt=None and rely on the HKDF
+    implementation's own default (RFC 5869: a string of HashLen zero
+    bytes). It now passes that same value explicitly as HKDF_SALT, to
+    mirror what app.js already did on the browser side. This proves the
+    change is cosmetic, not a protocol break: the derived key is
+    identical either way."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    device = crypto.KeyPair.generate()
+    configurator = crypto.KeyPair.generate()
+    shared_secret = device.private_key.exchange(configurator.public_key)
+
+    via_explicit_salt = crypto.derive_session_key(device.private_key, configurator.public_key)
+    via_implicit_none_salt = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None, info=crypto.HKDF_INFO
+    ).derive(shared_secret)
+
+    assert via_explicit_salt == via_implicit_none_salt
+
+
+def test_envelope_bound_to_device_id_rejects_a_different_device_id():
+    """associated_data is authenticated: AES-GCM must refuse to decrypt if
+    it does not match exactly, which is what stops a captured envelope
+    from being replayed, unmodified, against a different device."""
+    device = crypto.KeyPair.generate()
+    configurator = crypto.KeyPair.generate()
+    session_key = crypto.derive_session_key(
+        configurator.private_key, crypto.public_key_from_b64(device.public_bytes_b64())
+    )
+    envelope = crypto.encrypt_payload(
+        session_key, {"ssid": "x", "password": "y"}, associated_data=b"teton-aaaa1111"
+    )
+
+    with pytest.raises(Exception):
+        crypto.decrypt_payload(session_key, envelope, associated_data=b"teton-bbbb2222")
+
+
+def test_envelope_without_associated_data_stays_backward_compatible():
+    device = crypto.KeyPair.generate()
+    configurator = crypto.KeyPair.generate()
+    session_key = crypto.derive_session_key(
+        configurator.private_key, crypto.public_key_from_b64(device.public_bytes_b64())
+    )
+    payload = {"ssid": "x", "password": "y"}
+    envelope = crypto.encrypt_payload(session_key, payload)
+    assert crypto.decrypt_payload(session_key, envelope) == payload
+
+
 def test_fingerprint_is_stable_and_differs_per_key():
     a = crypto.KeyPair.generate()
     b = crypto.KeyPair.generate()

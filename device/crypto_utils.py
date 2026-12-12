@@ -40,6 +40,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 HKDF_INFO = b"teton-provisioning-v1"
 NONCE_LEN = 12  # AES-GCM standard nonce size
 
+# RFC 5869 says that when no salt is supplied, implementations must use a
+# string of HashLen zero bytes instead, so leaving salt=None here already
+# meant this. Spelling it out explicitly mirrors what app.js does on the
+# browser side (it builds an actual all-zero Uint8Array(32) and passes
+# it), so both sides now state the same value instead of one of them
+# relying on a library default to land on it.
+HKDF_SALT = b"\x00" * 32
+
 
 @dataclass
 class KeyPair:
@@ -81,27 +89,35 @@ def derive_session_key(private_key: X25519PrivateKey, peer_public_key: X25519Pub
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
-        salt=None,
+        salt=HKDF_SALT,
         info=HKDF_INFO,
     )
     return hkdf.derive(shared_secret)
 
 
-def encrypt_payload(session_key: bytes, plaintext_obj: dict) -> dict:
-    """Encrypt a JSON-serializable dict. Returns a dict safe to send as JSON."""
+def encrypt_payload(session_key: bytes, plaintext_obj: dict, associated_data: bytes | None = None) -> dict:
+    """Encrypt a JSON-serializable dict. Returns a dict safe to send as JSON.
+
+    associated_data is authenticated but not encrypted: AES-GCM will
+    refuse to decrypt if it does not match exactly on the receiving end.
+    Passing the target device's device_id here ties an envelope to that
+    one device, so it cannot be captured and replayed, even unmodified,
+    against a different device that happens to be waiting for setup at
+    the same time and sharing the same ephemeral session-key shape.
+    """
     aesgcm = AESGCM(session_key)
     nonce = os.urandom(NONCE_LEN)
     plaintext = json.dumps(plaintext_obj).encode("utf-8")
-    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data=None)
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data=associated_data)
     return {
         "nonce": base64.urlsafe_b64encode(nonce).decode("ascii"),
         "ciphertext": base64.urlsafe_b64encode(ciphertext).decode("ascii"),
     }
 
 
-def decrypt_payload(session_key: bytes, envelope: dict) -> dict:
+def decrypt_payload(session_key: bytes, envelope: dict, associated_data: bytes | None = None) -> dict:
     aesgcm = AESGCM(session_key)
     nonce = base64.urlsafe_b64decode(envelope["nonce"].encode("ascii"))
     ciphertext = base64.urlsafe_b64decode(envelope["ciphertext"].encode("ascii"))
-    plaintext = aesgcm.decrypt(nonce, ciphertext, associated_data=None)
+    plaintext = aesgcm.decrypt(nonce, ciphertext, associated_data=associated_data)
     return json.loads(plaintext.decode("utf-8"))
