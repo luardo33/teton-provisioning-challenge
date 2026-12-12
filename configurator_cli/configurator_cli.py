@@ -72,7 +72,11 @@ def main() -> int:
     configurator_keys = crypto.KeyPair.generate()
     session_key = crypto.derive_session_key(configurator_keys.private_key, device_pub)
 
-    envelope = crypto.encrypt_payload(session_key, {"ssid": args.ssid, "password": wifi_password})
+    envelope = crypto.encrypt_payload(
+        session_key,
+        {"ssid": args.ssid, "password": wifi_password},
+        associated_data=pair_data["device_id"].encode(),
+    )
 
     print("[configurator] sending encrypted credentials ...")
     provision_resp = requests.post(
@@ -87,9 +91,23 @@ def main() -> int:
         return 1
 
     print("[configurator] waiting for the device to join the network ...")
-    for _ in range(30):
-        status_resp = requests.get(f"{args.url}/api/status", verify=verify, timeout=10)
-        status = status_resp.json()
+    # The device tears down this setup network partway through, win or
+    # lose (joining the facility Wi-Fi, or restarting this same AP after
+    # a failed attempt), so a request here briefly failing is expected
+    # mid-attempt, not a final answer: keep polling through it instead
+    # of crashing on the first dropped connection (see app.js's
+    # pollStatus(), which has the same logic for the browser configurator).
+    lost_connection = False
+    for _ in range(40):
+        try:
+            status_resp = requests.get(f"{args.url}/api/status", verify=verify, timeout=10)
+            status = status_resp.json()
+            lost_connection = False
+        except requests.exceptions.RequestException:
+            lost_connection = True
+            time.sleep(1)
+            continue
+
         state = status.get("state")
         if state == "connected":
             print(f"[configurator] SUCCESS. Device is on the network at {status.get('ip')}")
@@ -99,7 +117,14 @@ def main() -> int:
             return 1
         time.sleep(1)
 
-    print("[configurator] Timed out waiting for the device.")
+    if lost_connection:
+        print(
+            "[configurator] Lost connection to the device's setup network and it did not come "
+            "back. That is expected if it joined your facility Wi-Fi; check the device itself, "
+            "or look for it on your facility network, to confirm."
+        )
+    else:
+        print("[configurator] Timed out waiting for the device.")
     return 1
 
 
