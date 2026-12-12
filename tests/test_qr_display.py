@@ -1,12 +1,13 @@
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
-from qr_display import PairingInfo, wifi_join_qr_payload
+from qr_display import PairingInfo, render_qr_terminal, wifi_join_qr_payload
 
 
-def _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t"):
+def _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t", pin="482917"):
     return PairingInfo(
         device_id="teton-ab12cd34",
         ap_ssid=ap_ssid,
@@ -14,6 +15,7 @@ def _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t"):
         server_url="https://10.42.0.1:8443",
         pubkey_b64="deadbeef",
         pubkey_fingerprint="AB12-CD34-EF56-7890",
+        pin=pin,
     )
 
 
@@ -41,3 +43,19 @@ def test_to_json_is_unchanged_for_reference_but_no_longer_what_the_qr_encodes():
     pairing = _pairing()
     assert pairing.ap_ssid in pairing.to_json()
     assert pairing.to_json() != pairing.wifi_qr_payload()
+
+
+def test_to_json_never_includes_the_pin():
+    """Security regression test: the PIN's entire value is that it never
+    travels over the network, including in a log line made from this
+    object. If to_json() is ever extended, this must keep failing until
+    the pin field is explicitly excluded again."""
+    pairing = _pairing(pin="913048")
+    assert "913048" not in pairing.to_json()
+    assert "pin" not in json.loads(pairing.to_json())
+
+
+def test_render_qr_terminal_shows_the_pin_for_the_technician_to_enter():
+    pairing = _pairing(pin="913048")
+    banner = render_qr_terminal(pairing)
+    assert "913048" in banner

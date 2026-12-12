@@ -72,11 +72,22 @@ class PairingInfo:
     server_url: str
     pubkey_b64: str
     pubkey_fingerprint: str
+    # The one-time setup PIN (see provisioning_session._generate_pin).
+    # Deliberately left out of to_json() below and out of
+    # provisioning_session.pairing_response() (what GET /api/pair
+    # serves): this field exists on PairingInfo only so the
+    # terminal/screen banner below can show it. If to_json() or any
+    # other serialization of this object is ever extended, this field
+    # must stay out of it, the same way ap_password must never reach a
+    # log or response meant for anyone but the person standing at the
+    # device.
+    pin: str
 
     def to_json(self) -> str:
         """Kept for reference/debug logging; no longer what the QR encodes
         (see module docstring) and not read back by any code in this
-        project."""
+        project. Deliberately does not include pin, see the field's own
+        comment above."""
         return json.dumps(
             {
                 "v": 1,
@@ -127,12 +138,19 @@ def render_qr_terminal(pairing_info: PairingInfo) -> str:
         f"   If the page stays blank after that, reload it once, some\n"
         f"   browsers need a second try with a self-signed certificate.\n"
         f"2. Confirm the key shown matches: {pairing_info.pubkey_fingerprint}\n"
-        f"3. Enter your facility's Wi-Fi name and password when asked.\n\n"
+        f"3. When asked, enter this one-time setup PIN: {pairing_info.pin}\n"
+        f"   (shown only here, never share it over a call or message, only\n"
+        f"   someone standing at this device needs it)\n"
+        f"4. Enter your facility's Wi-Fi name and password when asked.\n\n"
         f"{ascii_qr}\n"
         f"(This QR code only joins the setup Wi-Fi network, confirmed by\n"
         f"scanning it with a real phone. The automatic pop-up to the setup\n"
         f"page is best effort: it depends on the phone's OS and is not\n"
         f"guaranteed on every device, which is why steps 1's fallback and\n"
-        f"step 2's fingerprint check still matter either way.)\n"
+        f"step 2's fingerprint check still matter either way. The PIN in\n"
+        f"step 3 is what actually gates /api/provision: it is never sent\n"
+        f"to GET /api/pair or anywhere else over the network, only shown\n"
+        f"here, so it is the one part of this flow that proves whoever is\n"
+        f"submitting credentials has actually seen this device.)\n"
     )
     return summary
