@@ -1,0 +1,39 @@
+[Unit]
+Description=Teton Device Wi-Fi provisioning server
+# NetworkManager has to be up first: app.py's startup calls into nmcli
+# (via network_manager.py) to bring up the setup AP before it can serve
+# anything.
+After=network.target NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+
+# EDIT THIS to wherever you actually cloned the repo on this machine
+# (see README.md's "Installing as a systemd service" section).
+WorkingDirectory=/opt/teton-provisioning-challenge/device
+ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/app.py
+
+# EDIT THIS to match your Wi-Fi adapter's real interface name
+# (nmcli device status, see README.md).
+Environment=TETON_WIFI_INTERFACE=wlan0
+Environment=TETON_SIMULATE=0
+
+# nmcli needs root for most operations here, and so does binding the
+# captive-portal listener's port 80 (see README.md and
+# docs/ARCHITECTURE.md). Running as a dedicated non-root user with just
+# the specific capabilities/sudo rules nmcli and port 80 need would be
+# the right next step before a real fleet rollout; out of scope here,
+# same reasoning as the other production-hardening items already
+# tracked in docs/ARCHITECTURE.md.
+User=root
+
+# The actual point of this file: if app.py crashes (an unhandled
+# exception that escapes Flask's own handler, an OOM kill, anything),
+# systemd restarts it automatically instead of leaving the device
+# unreachable until someone notices and SSHes in to restart it by hand.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

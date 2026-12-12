@@ -138,6 +138,39 @@ fingerprint to check. On a headless device without a screen, this same
 text output is what a technician would read from a connected console or
 a printed label workflow.
 
+### Installing as a systemd service (optional, recommended for a real device)
+
+Running `python3 app.py` by hand in a terminal means the provisioning
+flow stops the moment that terminal closes or the process crashes, with
+nobody necessarily around to notice or restart it. `systemd/teton-provisioning.service`
+wraps it as a proper service that starts on boot and restarts itself on
+a crash:
+
+```bash
+sudo cp systemd/teton-provisioning.service /etc/systemd/system/
+sudo nano /etc/systemd/system/teton-provisioning.service
+# edit WorkingDirectory/ExecStart to wherever you actually cloned this
+# repo, and TETON_WIFI_INTERFACE to your real interface (see above)
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now teton-provisioning.service
+sudo systemctl status teton-provisioning.service
+journalctl -u teton-provisioning.service -f   # live logs
+```
+
+To actually confirm the restart-on-crash behavior rather than just
+trusting the config:
+
+```bash
+sudo systemctl kill -s SIGKILL teton-provisioning.service
+sleep 4
+sudo systemctl status teton-provisioning.service   # should show "active (running)" again, a new PID
+```
+
+This replaces the manual `sudo TETON_SIMULATE=0 ... python3 app.py` step
+above; the two are not meant to run at the same time (they would fight
+over the same ports and the same AP connection name).
+
 ### Provision it
 
 **With a phone:** scan the QR code. It should join the network and, best
