@@ -187,6 +187,29 @@ application-layer encryption on top of WPA2. Full design rationale is in
   re-tested on real hardware against the actual race; it is a
   reasoned attempt based on how NetworkManager's keyfile plugin and
   secret flags work, not a confirmed fix.
+- Added `GET /help`: the full `docs/CONFIGURATION_GUIDE.md` guide,
+  rendered live by `device/guide_render.py` and linked from the
+  configurator page, so a technician stuck mid-setup has the complete
+  walkthrough one tap away with no laptop, repo clone, or internet
+  access beyond this device's own setup AP. `docs/CONFIGURATION_GUIDE.pdf`
+  is the same content, built once with `scripts/build_docs_pdf.py`
+  (pure Python: `markdown` + `xhtml2pdf`, no pandoc/wkhtmltopdf) and
+  committed, for anyone who would rather not clone the repo at all.
+- While wiring up `/help` to also work on a real `.deb`-installed
+  device (so `device/guide_render.py` could find `docs/` at all once
+  installed), found and fixed a real, separate, pre-existing bug in
+  `scripts/build_deb.sh`: the package only ever copied `device/`,
+  never `configurator_web/static/`, which is `device/app.py`'s own
+  `STATIC_DIR`. A real install from that package would have 404'd on
+  every single page, `GET /` included, not just the new `/help` route;
+  `tests/test_build_deb_script.py`'s install/remove/purge test never
+  caught it because it never actually requests a page from the
+  installed service. Fixed by also packaging `configurator_web/static/`
+  and `docs/CONFIGURATION_GUIDE.md` + `docs/images/`, and added
+  `test_a_packaged_install_can_actually_serve_its_own_pages`, which
+  extracts the real built `.deb` and drives the real extracted
+  `app.py` through Flask's test client; confirmed it actually fails
+  (404) against the pre-fix script before confirming it passes after.
 
 ## Commands
 

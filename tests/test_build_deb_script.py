@@ -96,10 +96,64 @@ def test_built_package_contains_the_expected_files(built_deb_path):
     assert f".{INSTALL_PATH}/device/app.py" in listing
     assert "./lib/systemd/system/teton-provisioning.service" in listing
     assert "./etc/teton-provisioning.env" in listing
-    # configurator_cli/configurator_web run on the technician's own
-    # phone or laptop, never on the device itself -- must not ship here.
+    # configurator_web/static IS device/app.py's own STATIC_DIR (a
+    # sibling of device/, see app.py): this must ship, or GET / 404s on
+    # every real install. Regression test for exactly that bug, see
+    # test_a_packaged_install_can_actually_serve_its_own_pages below for
+    # why a file-listing check alone was not enough to have caught it.
+    assert f".{INSTALL_PATH}/configurator_web/static/index.html" in listing
+    assert f".{INSTALL_PATH}/docs/CONFIGURATION_GUIDE.md" in listing
+    assert f".{INSTALL_PATH}/docs/images/01-setup-complete.jpg" in listing
+    # configurator_cli runs on a technician's own second laptop, never
+    # on the device itself -- must not ship here.
     assert "configurator_cli" not in listing
-    assert "configurator_web" not in listing
+
+
+def test_a_packaged_install_can_actually_serve_its_own_pages(built_deb_path, tmp_path, monkeypatch):
+    """The file-listing check above would have passed even with
+    configurator_web/static entirely missing from the package, as it
+    in fact was until this test was added: a listing only proves a
+    path string appears in `dpkg-deb --contents`' output, never that
+    app.py's own STATIC_DIR computation (relative to its own installed
+    __file__) actually resolves to a real file on disk. This test
+    extracts the real built package (no root needed, unlike an actual
+    apt-get install) and drives the real extracted app.py module
+    through Flask's test client, so it fails the same way a real
+    installed device would have."""
+    extract_dir = tmp_path / "extracted"
+    subprocess.run(["dpkg-deb", "--extract", built_deb_path, str(extract_dir)], check=True)
+
+    installed_device_dir = extract_dir / INSTALL_PATH.lstrip("/") / "device"
+    assert installed_device_dir.is_file() is False and installed_device_dir.is_dir()
+
+    monkeypatch.syspath_prepend(str(installed_device_dir))
+    monkeypatch.setenv("TETON_SIMULATE", "1")
+    monkeypatch.setenv("TETON_CAPTIVE_PORT", "0")
+    # Reimport fresh rather than reuse any already-imported `app`/
+    # `guide_render` module from earlier in this test run: both compute
+    # their paths from `__file__` at import time, so an already-cached
+    # import from the dev checkout would silently pass this test
+    # against the wrong files.
+    for name in ("app", "guide_render", "provisioning_session", "captive_portal", "qr_display"):
+        sys.modules.pop(name, None)
+    import app as installed_app
+
+    installed_app.app.testing = True
+    client = installed_app.app.test_client()
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert b"Teton Setup" in index_resp.data
+
+    js_resp = client.get("/app.js")
+    assert js_resp.status_code == 200
+
+    help_resp = client.get("/help")
+    assert help_resp.status_code == 200
+    assert b"Teton Device: step-by-step configuration guide" in help_resp.data
+
+    help_image_resp = client.get("/help/images/01-setup-complete.jpg")
+    assert help_image_resp.status_code == 200
 
 
 def test_control_file_declares_the_real_runtime_dependencies(built_deb_path):

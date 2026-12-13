@@ -11,9 +11,28 @@
 # wants a single reversible install/uninstall on a real device, never
 # as a requirement to reproduce the submission.
 #
-# Only device/ is packaged (what actually runs ON the Teton Device).
-# configurator_cli/ and configurator_web/ are what a technician's own
-# phone or laptop runs, not something installed on the device itself.
+# device/ is packaged (what actually runs ON the Teton Device). So is
+# configurator_web/static/: device/app.py's STATIC_DIR
+# (configurator_web/static, a sibling of device/) is what GET / and
+# every other page actually serves to the technician's phone or
+# laptop, over the device's own access point, not something that phone
+# already has, so it has to ship with the device too, same relative
+# layout as in this repo. (This was previously left out entirely,
+# which would have 404'd the whole web UI, not just /help, on any
+# real install from this package; caught while adding docs/ below, not
+# something exercised by the install/remove/purge test, since that
+# test never actually starts app.py and requests a page.)
+#
+# Also packaged: docs/CONFIGURATION_GUIDE.md and docs/images/, which
+# device/app.py's GET /help route renders live, for a technician stuck
+# on the setup page with no laptop or repo clone handy (see
+# device/guide_render.py). docs/ARCHITECTURE.md and the committed
+# CONFIGURATION_GUIDE.pdf are reference material for a reviewer of
+# this repo, not something the device itself ever reads, so neither is
+# packaged.
+#
+# configurator_cli/ is what a technician could instead run from a
+# second laptop; it is never installed on the device itself.
 #
 # Usage: ./scripts/build_deb.sh
 # Output: teton-provisioning_<version>_all.deb in the repo root.
@@ -44,6 +63,14 @@ mkdir -p "$PKGROOT/lib/systemd/system"
 mkdir -p "$PKGROOT/etc"
 
 cp -r device "$PKGROOT$INSTALL_PATH/device"
+
+mkdir -p "$PKGROOT$INSTALL_PATH/configurator_web/static"
+cp -r configurator_web/static/. "$PKGROOT$INSTALL_PATH/configurator_web/static/"
+
+mkdir -p "$PKGROOT$INSTALL_PATH/docs/images"
+cp docs/CONFIGURATION_GUIDE.md "$PKGROOT$INSTALL_PATH/docs/"
+cp -r docs/images/. "$PKGROOT$INSTALL_PATH/docs/images/"
+
 find "$PKGROOT$INSTALL_PATH" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 find "$PKGROOT$INSTALL_PATH" -name "*.pyc" -delete 2>/dev/null || true
 
@@ -62,7 +89,7 @@ Version: $PKG_VERSION
 Section: net
 Priority: optional
 Architecture: $PKG_ARCH
-Depends: python3, python3-flask, python3-cryptography, python3-qrcode, python3-pil, python3-requests, network-manager
+Depends: python3, python3-flask, python3-cryptography, python3-qrcode, python3-pil, python3-requests, python3-markdown, network-manager
 Maintainer: Eduardo Otero <eduardootero86@gmail.com>
 Description: Teton Device Wi-Fi provisioning service
  Runs the local-network-only provisioning flow that lets a facilities
