@@ -49,6 +49,29 @@ modes` should include `AP`).
 
 ## 3. How credentials are protected in transit
 
+The full exchange, before the two layers below are explained in detail:
+
+```mermaid
+sequenceDiagram
+    participant T as Technician
+    participant C as Configurator (phone/laptop)
+    participant D as Teton Device
+
+    D->>D: Generate X25519 keypair + fingerprint for this session
+    D->>T: Show QR code, fingerprint, and one-time PIN on screen
+    T->>C: Scan QR code
+    C->>D: Join temporary AP (WPA2-PSK, one-time password)
+    C->>D: GET /api/pair
+    D-->>C: Device public key + fingerprint
+    T->>T: Confirm fingerprint matches the device's own screen
+    C->>C: Ephemeral X25519 keypair, ECDH, HKDF-SHA256 session key
+    C->>C: Encrypt {SSID, password, PIN} with AES-256-GCM
+    C->>D: POST /api/provision (encrypted payload)
+    D->>D: Derive same session key, decrypt, verify PIN + auth tag
+    D->>D: nmcli: join the real facility network
+    D-->>C: Status: CONNECTED (or FAILED, retry allowed)
+```
+
 Two independent layers protect the credentials, not just one:
 
 1. **WPA2-PSK on the temporary AP itself.** The AP's own password is
@@ -262,9 +285,16 @@ scope.
 
 ## 4. State machine
 
-```
-IDLE → AP_UP → WAITING_FOR_CREDENTIALS → CONNECTING → CONNECTED
-                                                      ↘ FAILED
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> AP_UP
+    AP_UP --> WAITING_FOR_CREDENTIALS
+    WAITING_FOR_CREDENTIALS --> CONNECTING : submit credentials
+    CONNECTING --> CONNECTED : nmcli join succeeds
+    CONNECTING --> FAILED : nmcli join fails
+    FAILED --> CONNECTING : retry, same AP stays up
+    CONNECTED --> [*]
 ```
 
 `device/provisioning_session.py` is the single place this logic lives;
