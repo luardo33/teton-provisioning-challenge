@@ -323,22 +323,68 @@ not scale in either time or failure-handling, for a few concrete reasons:
 
 Changes that would be needed:
 
-1. **Pre-stage instead of provisioning door to door.** Provision devices
-   in bulk at a bench/staging area, one at a time but with a tighter,
-   purpose-built jig (e.g. a USB-C or Ethernet cable instead of a SoftAP,
-   since at a bench there's no "no shared network" constraint to honor and
-   wired is faster and immune to RF planning issues), *before* they are
-   carried out to their final hospital locations. This turns the
-   wireless, no-shared-network constraint on-site into a non-issue,
-   because the constraint only exists for devices configured in place.
+1. **Pre-stage over wired, in parallel, not door to door over Wi-Fi.**
+   Provision devices in bulk at a bench/staging area, before they are
+   carried out to their final hospital locations, connected to an
+   ordinary Ethernet switch instead of each one bringing up its own
+   SoftAP. This is not just faster, it removes a hard physical limit the
+   current design can never get around: a single configurator (one
+   phone, one laptop) has exactly one Wi-Fi radio, so it can be joined to
+   exactly one `Teton-Setup-xxx` network at a time. No protocol change
+   fixes that, it is a hardware fact. Wired sidesteps it entirely,
+   because a NIC through a switch can hold connections to many devices
+   at once; a radio joined to one SSID cannot.
+
+   What changes on the device: `network_manager.py`'s AP-mode calls
+   (`start_access_point`, `stop_access_point`, the captive-portal DNS
+   hijack) would simply never run in this mode. The device gets its
+   address the ordinary way, a DHCP lease over Ethernet, and
+   `provisioning_session.py` would need a wired variant that skips
+   straight to listening on `/api/pair` and `/api/provision`, since it
+   already has a reachable IP the moment it is plugged in, no AP to
+   stand up first.
+
+   What finds the devices: the configurator needs to discover which IPs
+   just appeared on the staging network, which this design has never
+   needed before, since right now the technician already knows the one
+   SSID to join by reading it off the device's own screen. Two standard
+   ways to do that:
+   - **Read the DHCP server's lease table.** If the staging laptop itself
+     runs the DHCP server (`dnsmasq`, `isc-dhcp-server`), its lease file
+     already lists every connected device's IP and MAC, no code needed
+     on the device side at all.
+   - **mDNS/Zeroconf service advertisement.** Each device announces
+     itself on boot (e.g. a `_teton-provision._tcp` service via `avahi`,
+     already commonly available on embedded Linux), and the configurator
+     browses for that service type instead. This is the better fit when
+     the staging network's DHCP server is a separate router rather than
+     the configurator laptop itself, since it needs no access to that
+     router's lease table.
+
+   Either way, once the IPs are known, the configurator opens connections
+   to many devices concurrently (a thread pool, or an async HTTP client),
+   bounded only by how much concurrency the software is written for, not
+   by a radio.
+
+   This also simplifies the trust model from section 3. The PIN or
+   fingerprint confirmation exists to prove a human is physically at the
+   device despite a radio's range reaching well past arm's length. A
+   wired connection does not have that ambiguity: a specific cable or
+   switch port identifies which physical device a session belongs to by
+   construction, so a rogue "device" cannot simply appear in radio range
+   the way a rogue AP could. The PIN/fingerprint step could reasonably be
+   dropped for wired bench staging specifically, though keeping it costs
+   nothing and keeps one code path across both the wired and the Wi-Fi
+   mode.
 2. **Batch the credential handoff, not the Wi-Fi handoff.** The
    configurator app can hold one facility network's credentials (fetched
    once, e.g. from Smith's fleet management API over a connection the
    configurator's own device already has) and push them to many Teton
-   Devices in a row, reusing the same ECDH/AES-GCM protocol per device
-   but without the technician re-typing the password each time; they'd
-   only re-do the one-tap fingerprint confirmation per device, which is
-   the step that actually needs a human.
+   Devices at once (item 1's discovery and concurrency, applied here),
+   reusing the same ECDH/AES-GCM protocol per device but without the
+   technician re-typing the password each time; they'd only re-do the
+   one-tap fingerprint confirmation per device, which is the step that
+   actually needs a human (or skip it entirely over wired, per item 1).
 3. **A fleet-level audit trail.** At 200 devices, "did device #137 ever
    get provisioned, and with what result" needs to be answered from a
    log, not from memory. The device's `/api/status` and its structured
