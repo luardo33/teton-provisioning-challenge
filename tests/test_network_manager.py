@@ -250,6 +250,8 @@ def test_start_access_point_does_not_log_an_error_on_the_first_ever_run(caplog):
         calls.append(list(args))
         if args[:2] == ["connection", "delete"]:
             return _completed(returncode=1, stderr="Error: unknown connection.")
+        if args[1:6] == ["-t", "-f", "GENERAL.STATE", "device", "show"]:
+            return _completed(stdout="30 (disconnected)\n")
         return _completed(returncode=0)
 
     with patch("network_manager.subprocess.run", side_effect=fake_run):
@@ -276,10 +278,14 @@ def test_start_access_point_does_not_log_an_error_on_the_first_ever_run(caplog):
 def test_start_access_point_disconnects_the_interface_before_anything_else():
     nm = NetworkManager(simulate=False)
     calls = []
-    with patch(
-        "network_manager.subprocess.run",
-        side_effect=lambda args, **kw: calls.append(list(args)) or _completed(),
-    ):
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if args[1:6] == ["-t", "-f", "GENERAL.STATE", "device", "show"]:
+            return _completed(stdout="30 (disconnected)\n")
+        return _completed()
+
+    with patch("network_manager.subprocess.run", side_effect=fake_run):
         nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
 
     assert calls[0] == ["nmcli", "device", "disconnect", "wlo1"]
@@ -296,6 +302,8 @@ def test_start_access_point_still_starts_if_the_interface_was_already_idle(caplo
     def fake_run(args, **kwargs):
         if args[:2] == ["device", "disconnect"]:
             return _completed(returncode=1, stderr="Error: Device 'wlo1' is not active.")
+        if args[1:6] == ["-t", "-f", "GENERAL.STATE", "device", "show"]:
+            return _completed(stdout="30 (disconnected)\n")
         return _completed(returncode=0)
 
     with patch("network_manager.subprocess.run", side_effect=fake_run):
@@ -303,6 +311,65 @@ def test_start_access_point_still_starts_if_the_interface_was_already_idle(caplo
             nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
 
     assert not any(r.levelname == "ERROR" for r in caplog.records)
+
+
+# -- the actual fix for "Connection activation failed: The device's active
+# connection disappeared.", observed on real hardware right after the
+# disconnect added above: the hotspot activation must not fire until the
+# device has actually settled into disconnected, not just immediately
+# after the disconnect command returns.
+
+
+def test_wait_for_device_disconnected_returns_true_once_settled():
+    nm = NetworkManager(simulate=False)
+    responses = [
+        _completed(stdout="100 (connected)\n"),  # still settling
+        _completed(stdout="30 (disconnected)\n"),  # now idle
+    ]
+    with patch("network_manager.subprocess.run", side_effect=responses), patch(
+        "network_manager.time.sleep"
+    ):
+        found = nm._wait_for_device_disconnected("wlo1", timeout_s=5, poll_interval_s=0.01)
+    assert found is True
+
+
+def test_wait_for_device_disconnected_gives_up_after_the_timeout():
+    nm = NetworkManager(simulate=False)
+    clock = _FakeClock()
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(stdout="100 (connecting)\n"),
+    ), patch("network_manager.time.time", clock.time), patch(
+        "network_manager.time.sleep", clock.sleep
+    ):
+        found = nm._wait_for_device_disconnected("wlo1", timeout_s=5, poll_interval_s=1)
+    assert found is False
+
+
+def test_start_access_point_waits_for_the_interface_to_settle_before_the_hotspot_call():
+    """Integration-level version of the fix: the hotspot command must not
+    be issued while the device is still mid-transition from the
+    disconnect, which is exactly the race that produced "The device's
+    active connection disappeared" on real hardware."""
+    nm = NetworkManager(simulate=False)
+    calls = []
+    state_responses = iter(["100 (connecting)\n", "100 (connecting)\n", "30 (disconnected)\n"])
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if args[1:6] == ["-t", "-f", "GENERAL.STATE", "device", "show"]:
+            return _completed(stdout=next(state_responses))
+        return _completed()
+
+    with patch("network_manager.subprocess.run", side_effect=fake_run), patch(
+        "network_manager.time.sleep"
+    ):
+        nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
+
+    hotspot_index = next(i for i, c in enumerate(calls) if c[1:4] == ["device", "wifi", "hotspot"])
+    state_check_indices = [i for i, c in enumerate(calls) if c[1:4] == ["-t", "-f", "GENERAL.STATE"]]
+    assert len(state_check_indices) == 3
+    assert all(i < hotspot_index for i in state_check_indices)
 
 
 def test_redact_for_log_only_touches_the_value_after_password():

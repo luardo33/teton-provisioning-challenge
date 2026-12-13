@@ -179,6 +179,17 @@ class NetworkManager:
         # either into the same clean starting state a real device would
         # have, without needing a separate manual reset step first.
         self._run(["device", "disconnect", config.interface], best_effort=True)
+        if not self.simulate:
+            # Disconnecting is not instantaneous: NetworkManager can still
+            # be tearing down the old connection, or racing to autoconnect
+            # it again, for a brief moment after the command above
+            # returns. Starting the hotspot activation during that window
+            # was observed on real hardware to fail with "Connection
+            # activation failed: The device's active connection
+            # disappeared." Waiting for the device to actually report
+            # disconnected first removes that race, the same pattern
+            # _wait_for_ssid uses for the post-AP scan cache below.
+            self._wait_for_device_disconnected(config.interface)
         # Remove any stale profile with the same name first (idempotency).
         # Expected to fail with "unknown connection" whenever there is
         # nothing stale to remove, which is the common case.
@@ -486,6 +497,32 @@ class NetworkManager:
             if "activated" in result.stdout.lower():
                 return True
             time.sleep(1.0)
+        return False
+
+    def _wait_for_device_disconnected(self, interface: str, timeout_s: float = 5.0, poll_interval_s: float = 0.3) -> bool:
+        """Polls the device's own state (not a named connection, since we
+        do not know what it was previously connected to) until it reports
+        disconnected, or gives up after timeout_s.
+
+        Best-effort by nature: if the device never settles (stuck on
+        "deactivating", or some driver-specific quirk), this just returns
+        False and start_access_point() proceeds anyway, logging whatever
+        nmcli reports for the hotspot attempt itself. Giving up rather
+        than blocking forever is the right trade-off here, same as
+        _wait_for_ssid's own timeout.
+        """
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            result = self._run(["-t", "-f", "GENERAL.STATE", "device", "show", interface])
+            if "disconnected" in result.stdout.lower():
+                return True
+            time.sleep(poll_interval_s)
+        logger.debug(
+            "Gave up waiting for interface=%s to report disconnected after %.1fs, "
+            "proceeding to start the AP anyway",
+            interface,
+            timeout_s,
+        )
         return False
 
     def current_ip_address(self, interface: str) -> Optional[str]:
