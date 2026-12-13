@@ -138,6 +138,11 @@ class ProvisioningSession:
         """Bring up the temporary AP and return the pairing info for the QR."""
         ap_ssid = f"Teton-Setup-{self.device_id.split('-')[-1]}"
         self._ap_ssid = ap_ssid
+        # Written before the AP exists, so the very first dnsmasq
+        # NetworkManager spawns for it already has the hijack loaded and
+        # enable_captive_dns below does not need to restart anything in
+        # the common case (see NetworkManager.prestage_captive_dns).
+        self._nm.prestage_captive_dns()
         self._nm.start_access_point(
             ApConfig(interface=self.interface, ssid=ap_ssid, passphrase=self._ap_password)
         )
@@ -284,6 +289,7 @@ class ProvisioningSession:
             self._error = f"Could not join '{ssid}'. Check the password and try again."
             logger.error(self._error)
             logger.info("Restarting setup AP %s so the technician can retry", self._ap_ssid)
+            self._nm.prestage_captive_dns()
             self._nm.start_access_point(
                 ApConfig(interface=self.interface, ssid=self._ap_ssid, passphrase=self._ap_password)
             )

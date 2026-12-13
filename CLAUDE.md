@@ -26,12 +26,21 @@ application-layer encryption on top of WPA2. Full design rationale is in
   tests. See `docs/ARCHITECTURE.md` and the project notes doc for
   detail.
 - Captive portal (QR auto-joins the AP, device answers OS connectivity
-  probes to pop up the setup page automatically): built and covered by
-  tests (`device/captive_portal.py`, DNS hijack in
-  `device/network_manager.py`), verified by hand at the protocol/server
-  level. **Not yet verified on a real phone's screen** — see
-  `docs/ARCHITECTURE.md` section 3 for exactly what is and is not
-  confirmed.
+  probes to pop up the setup page automatically): tested on a real
+  Ubuntu 26.04 LTS laptop and an iPhone, which surfaced a real bug: the
+  SIGHUP used to make dnsmasq re-read the DNS hijack file did nothing
+  on this system, confirmed with `dig` against the AP's own dnsmasq.
+  Fixed by writing the hijack file before the AP's dnsmasq exists
+  (`NetworkManager.prestage_captive_dns`) and only bouncing the AP
+  connection (`_restart_dnsmasq`) when the real gateway IP differs from
+  the guessed default, verified with `dig` resolving correctly on real
+  hardware afterward. Covered by tests in `tests/test_network_manager.py`.
+  The automatic phone pop-up itself is still not fully confirmed: on
+  the test iPhone it never appeared, which is documented on Apple's own
+  developer forums as more likely when joining via QR code specifically
+  and on current iOS generally. See `docs/ARCHITECTURE.md` section 3
+  for exactly what is and is not confirmed, and the manual fallback
+  that is kept for this reason.
 - `/api/provision` hardening (known DoS finding, see project notes doc):
   per-source-IP rate limiting (`PROVISION_RATE_LIMIT_MAX_ATTEMPTS` in
   `device/app.py`) plus a one-time setup PIN, shown only on the device's

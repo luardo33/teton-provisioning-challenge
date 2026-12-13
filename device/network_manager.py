@@ -50,6 +50,17 @@ TARGET_CONNECTION_NAME = "teton-target-network"
 DNSMASQ_HIJACK_DIR = "/etc/NetworkManager/dnsmasq-shared.d"
 DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 
+# NetworkManager's "shared" connection mode has used this exact gateway
+# address as its deterministic default for its autoconfigured subnet for a
+# long time, as long as that address is not already in use elsewhere on the
+# system, which is true for a dedicated provisioning device with no other
+# shared connections. It is only ever used as a guess to pre-stage the
+# hijack file before the AP (and its dnsmasq) exist, so the common case
+# needs no restart at all. The actual gateway IP is always re-read from
+# NetworkManager afterwards and never trusted blindly; this file already
+# got burned once assuming a fixed address (192.168.4.1, see start()).
+DEFAULT_SHARED_AP_GATEWAY = "10.42.0.1"
+
 
 class NetworkOperationError(RuntimeError):
     pass
@@ -142,38 +153,90 @@ class NetworkManager:
     # automatic pop-up and has to open a browser by hand, exactly like
     # before this feature existed. It must never raise and block or break
     # the core provisioning flow, which has to keep working regardless.
+    #
+    # A SIGHUP to dnsmasq, which is the commonly documented way to make it
+    # re-read --conf-dir snippets without dropping its DHCP leases, was
+    # tried first and measured on a real Ubuntu 26.04 LTS laptop: the
+    # signal had no effect at all, confirmed with repeated `dig` queries
+    # against the AP's own dnsmasq both before and after a manual SIGHUP.
+    # A freshly spawned dnsmasq, with the same file already on disk,
+    # picked it up immediately. So the only confirmed-working way to make
+    # an already-running AP apply a hijack file is to bounce the whole
+    # connection and let NetworkManager respawn dnsmasq from scratch.
 
-    def enable_captive_dns(self, ap_ip: str) -> None:
+    def prestage_captive_dns(self, guessed_ip: str = DEFAULT_SHARED_AP_GATEWAY) -> None:
+        """Write the hijack file before start_access_point() is even
+        called, so the very first dnsmasq NetworkManager spawns for this
+        AP already has it and enable_captive_dns below needs no restart
+        at all in the common case where guessed_ip turns out right.
+        Deliberately does not restart anything itself: there is nothing
+        running yet to restart."""
         if self.simulate:
-            logger.info("[SIMULATE] would redirect all DNS lookups on the AP to %s", ap_ip)
             return
         try:
             os.makedirs(DNSMASQ_HIJACK_DIR, exist_ok=True)
             path = os.path.join(DNSMASQ_HIJACK_DIR, DNSMASQ_HIJACK_FILE)
             with open(path, "w", encoding="utf-8") as f:
-                f.write(f"address=/#/{ap_ip}\n")
-            self._reload_dnsmasq()
+                f.write(f"address=/#/{guessed_ip}\n")
+        except OSError as exc:
+            logger.warning("Could not pre-stage captive-portal DNS hijack: %s", exc)
+
+    def enable_captive_dns(self, ap_ip: str) -> None:
+        """Ensures the hijack file matches the AP's real ap_ip, which is
+        only known once the AP is actually up. If prestage_captive_dns
+        already wrote this exact address, the running dnsmasq already has
+        it loaded correctly and nothing further needs to happen. Only
+        when the file is missing or wrong (no prestage call was made, or
+        NetworkManager picked a gateway other than the guessed default)
+        does this write the correct file and pay for a restart."""
+        if self.simulate:
+            logger.info("[SIMULATE] would redirect all DNS lookups on the AP to %s", ap_ip)
+            return
+        path = os.path.join(DNSMASQ_HIJACK_DIR, DNSMASQ_HIJACK_FILE)
+        wanted_contents = f"address=/#/{ap_ip}\n"
+        try:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    already_correct = f.read() == wanted_contents
+            except FileNotFoundError:
+                already_correct = False
+            if already_correct:
+                logger.info(
+                    "Captive-portal DNS hijack already correct for %s, no restart needed", ap_ip
+                )
+                return
+            os.makedirs(DNSMASQ_HIJACK_DIR, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(wanted_contents)
+            self._restart_dnsmasq()
             logger.info("Captive-portal DNS hijack enabled: all AP lookups resolve to %s", ap_ip)
         except OSError as exc:
             logger.warning("Could not enable captive-portal DNS hijack: %s", exc)
 
     def disable_captive_dns(self) -> None:
+        """Only ever called right after stop_access_point(), which has
+        already deleted the AP connection and its dnsmasq along with it
+        (see provisioning_session.py). There is nothing left to restart
+        here, so this just removes the now-stale hijack file so it is not
+        sitting there the next time an AP starts."""
         if self.simulate:
             return
         try:
             path = os.path.join(DNSMASQ_HIJACK_DIR, DNSMASQ_HIJACK_FILE)
             if os.path.exists(path):
                 os.remove(path)
-                self._reload_dnsmasq()
         except OSError as exc:
             logger.warning("Could not remove captive-portal DNS hijack file: %s", exc)
 
-    def _reload_dnsmasq(self) -> None:
-        # SIGHUP makes dnsmasq re-read its config, including conf-dir
-        # snippets, without dropping the AP it is already serving DHCP
-        # leases for. Not routed through _run()/nmcli: this is a signal
-        # to a process, not an nmcli operation.
-        subprocess.run(["pkill", "-HUP", "-f", "dnsmasq"], capture_output=True, text=True, check=False)
+    def _restart_dnsmasq(self) -> None:
+        # Bounce the AP connection so NetworkManager tears down and
+        # respawns its shared-mode dnsmasq helper, which reads every
+        # *.conf file in DNSMASQ_HIJACK_DIR again as part of starting up.
+        # This briefly drops the AP; enable_captive_dns is only ever
+        # called right after the AP first comes up, before a phone has
+        # had any chance to join it yet.
+        self._run(["connection", "down", AP_CONNECTION_NAME])
+        self._run(["connection", "up", AP_CONNECTION_NAME])
 
     # -- joining the real network -----------------------------------------
 

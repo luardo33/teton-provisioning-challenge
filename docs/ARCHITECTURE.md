@@ -148,19 +148,38 @@ fingerprint comparison is still the step that actually defeats a rogue
 AP, the QR/pop-up chain only saves the technician the two manual steps
 of joining Wi-Fi and opening a browser.
 
-**What is and is not confirmed.** The DNS hijack and the per-OS probe
-responses are verified at the protocol level: each probe path returns
-the response that is documented to trigger that OS's captive-portal
-detection, and the landing page itself has been checked by hand (`curl`
-and a headless-browser screenshot). What has not been verified is the
-actual pop-up on a real phone's screen, which depends on OS version and
-is known to vary: iOS in particular has tightened Captive Network
-Assistant's behavior release over release, and both platforms treat the
-pop-up as a notification the user can dismiss rather than a guarantee.
-This is exactly why the manual fallback (printed network name/password
-and URL) was kept rather than replaced: the automatic path is a
-convenience layered on top of a flow that still works completely
-without it.
+**What is and is not confirmed.** The DNS hijack was tested against a
+real Ubuntu 26.04 LTS laptop and an iPhone, and initially failed: the
+hijack file was written correctly, but the SIGHUP signal used to make
+dnsmasq re-read it (the commonly documented approach) turned out to do
+nothing on this system, confirmed with `dig` against the AP's own
+dnsmasq both before and after a manual SIGHUP. A freshly spawned
+dnsmasq, with the same file already on disk, picked it up immediately.
+The fix (`NetworkManager.prestage_captive_dns` /
+`enable_captive_dns` / `_restart_dnsmasq` in `network_manager.py`)
+writes the hijack file before the AP's dnsmasq exists in the common
+case, and bounces the AP connection to force a fresh dnsmasq only when
+the actual gateway IP turns out to differ from the guessed default.
+`dig @<ap-ip> captive.apple.com` resolving to the AP's own IP is now
+confirmed on real hardware, not just in a unit test.
+
+The per-OS probe HTTP responses are verified at the protocol level
+(`curl` and a headless-browser screenshot) and port 80 was confirmed
+bound on real hardware. What is still not fully confirmed is the
+automatic pop-up on every real phone's screen. On the iPhone used for
+testing, joining via the QR code and the DNS hijack being broken meant
+the pop-up never appeared and manual navigation to the captive URL
+timed out instead of returning a page, which is what led to the fix
+above. Separately, Apple's own developer forums document that joining
+a network via the Camera QR flow specifically (rather than picking the
+SSID by hand in Settings) is less likely to trigger Captive Network
+Assistant automatically on current iOS, and that iOS has tightened CNA
+behavior release over release in ways not fully controllable from the
+device side. This is exactly why the manual fallback (printed network
+name/password and URL) was kept rather than replaced: the automatic
+path is a convenience layered on top of a flow that still works
+completely without it, and the fingerprint/PIN confirmation flow over
+HTTPS has itself been confirmed working end to end on a real iPhone.
 
 ### Authenticating the configurator, not just the device
 

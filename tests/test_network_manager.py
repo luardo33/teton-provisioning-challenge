@@ -137,35 +137,114 @@ def test_redact_for_log_only_touches_the_value_after_password():
 
 
 # -- captive-portal DNS hijack: wildcard every lookup on the AP to the device
+#
+# enable_captive_dns used to always reload dnsmasq via a SIGHUP. That was
+# measured against a real Ubuntu 26.04 LTS laptop and found to do nothing
+# at all: a freshly spawned dnsmasq picked up the hijack file immediately,
+# a SIGHUP to an already-running one did not. The fix bounces the AP
+# connection instead (_restart_dnsmasq), and prestage_captive_dns writes
+# the file before the AP exists at all so the common case, where
+# NetworkManager's shared mode picks its usual default gateway, never
+# needs a restart in the first place.
 
 
-def test_enable_captive_dns_writes_a_wildcard_record(tmp_path, monkeypatch):
+def test_prestage_captive_dns_writes_the_default_guess_without_restarting(tmp_path, monkeypatch):
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
-    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
+        nm.prestage_captive_dns()
+
+    conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
+    assert conf.read_text() == f"address=/#/{network_manager.DEFAULT_SHARED_AP_GATEWAY}\n"
+    restart_mock.assert_not_called()  # nothing is running yet to restart
+
+
+def test_enable_captive_dns_skips_restart_when_the_prestaged_guess_already_matches(tmp_path, monkeypatch):
+    """The common case this whole change is for: NetworkManager picked
+    the same gateway IP prestage_captive_dns already guessed, so the
+    dnsmasq that just spawned already has the right file and bouncing
+    the connection again would be pure, disruptive waste."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
+        nm.prestage_captive_dns("10.42.0.1")
         nm.enable_captive_dns("10.42.0.1")
 
     conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
     assert conf.read_text() == "address=/#/10.42.0.1\n"
-    reload_mock.assert_called_once()
+    restart_mock.assert_not_called()
 
 
-def test_disable_captive_dns_removes_the_file(tmp_path, monkeypatch):
+def test_enable_captive_dns_restarts_when_the_real_ip_differs_from_the_guess(tmp_path, monkeypatch):
+    """The fallback case: NetworkManager picked a gateway other than the
+    guessed default. The file must end up with the real address, and the
+    restart must happen since the already-running dnsmasq has the wrong
+    one loaded."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
-    with patch.object(nm, "_reload_dnsmasq"):
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
+        nm.prestage_captive_dns("10.42.0.1")
+        nm.enable_captive_dns("10.42.1.77")
+
+    conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
+    assert conf.read_text() == "address=/#/10.42.1.77\n"
+    restart_mock.assert_called_once()
+
+
+def test_enable_captive_dns_restarts_when_nothing_was_prestaged(tmp_path, monkeypatch):
+    """No prestage_captive_dns call at all (e.g. a caller that skips it)
+    must still work correctly, just always paying for the restart since
+    there is no existing file to compare against."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
+        nm.enable_captive_dns("10.42.0.1")
+
+    conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
+    assert conf.read_text() == "address=/#/10.42.0.1\n"
+    restart_mock.assert_called_once()
+
+
+def test_restart_dnsmasq_bounces_the_ap_connection():
+    """The actual fix: down then up, through nmcli, not a signal."""
+    nm = NetworkManager(simulate=False)
+    calls = []
+    with patch(
+        "network_manager.subprocess.run",
+        side_effect=lambda args, **kw: calls.append(list(args)) or _completed(),
+    ):
+        nm._restart_dnsmasq()
+    assert calls == [
+        ["nmcli", "connection", "down", "teton-provisioning-ap"],
+        ["nmcli", "connection", "up", "teton-provisioning-ap"],
+    ]
+
+
+def test_disable_captive_dns_removes_the_file_without_restarting(tmp_path, monkeypatch):
+    """disable_captive_dns runs after stop_access_point() has already
+    deleted the AP connection and its dnsmasq with it, so there is
+    nothing left to restart here, only the stale file to clean up."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with patch.object(nm, "_restart_dnsmasq"):
         nm.enable_captive_dns("10.42.0.1")
     conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
     assert conf.exists()
 
-    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
         nm.disable_captive_dns()
     assert not conf.exists()
-    reload_mock.assert_called_once()
+    restart_mock.assert_not_called()
 
 
 def test_disable_captive_dns_is_a_no_op_if_nothing_to_remove(tmp_path, monkeypatch):
@@ -175,9 +254,9 @@ def test_disable_captive_dns_is_a_no_op_if_nothing_to_remove(tmp_path, monkeypat
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
-    with patch.object(nm, "_reload_dnsmasq") as reload_mock:
+    with patch.object(nm, "_restart_dnsmasq") as restart_mock:
         nm.disable_captive_dns()
-    reload_mock.assert_not_called()
+    restart_mock.assert_not_called()
 
 
 def test_captive_dns_is_simulated_and_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
@@ -185,6 +264,7 @@ def test_captive_dns_is_simulated_and_never_touches_disk_in_simulate_mode(tmp_pa
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
     nm = NetworkManager(simulate=True)
+    nm.prestage_captive_dns()
     nm.enable_captive_dns("10.42.0.1")
     nm.disable_captive_dns()
     assert list(tmp_path.iterdir()) == []
@@ -201,3 +281,14 @@ def test_enable_captive_dns_failure_is_logged_not_raised(tmp_path, monkeypatch, 
         with caplog.at_level("WARNING", logger="teton.network_manager"):
             nm.enable_captive_dns("10.42.0.1")  # must not raise
     assert "Could not enable captive-portal DNS hijack" in caplog.text
+
+
+def test_prestage_captive_dns_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path / "does" / "not" / "exist"))
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.os.makedirs", side_effect=OSError("Permission denied")):
+        with caplog.at_level("WARNING", logger="teton.network_manager"):
+            nm.prestage_captive_dns()  # must not raise
+    assert "Could not pre-stage captive-portal DNS hijack" in caplog.text
