@@ -261,22 +261,27 @@ of how it looks:
 - No fleet-level audit/reporting (status callback to Smith). Scaling
   notes are in `docs/ARCHITECTURE.md` section 6; don't build this
   speculatively until it's actually needed.
-- `device/app.py` never exits on its own after a successful join; it
-  keeps serving forever until something (a technician, systemd on
-  reboot) stops it. This is backwards from the one-shot design the
-  systemd unit already implies: `Restart=on-failure` (not `always`)
-  means a clean process exit after success would leave the service
-  stopped, exactly what ConditionPathExists already intends for the
-  next boot, but the code never takes that exit. Implementing it
-  needs: (1) not racing the configurator's last `/api/status` poll,
-  the same class of problem `_connect_in_background` already exists
-  to solve for the "connecting" response; (2) a clean way to stop
-  both HTTP listeners (the main HTTPS app and the plain-HTTP
-  captive-portal thread), which is not trivial with the stock
-  Werkzeug dev server. Paired with the gap below, since switching to
-  a real WSGI server would make graceful shutdown a solved problem
-  instead of something to hand-roll. Not implemented yet, found and
-  discussed but intentionally deferred past the configuration guide.
+- ~~`device/app.py` never exits on its own after a successful join~~
+  Fixed: `provisioning_session.py` now sets a `connected_event` only on
+  an actual successful join (never on a failed attempt, including one
+  about to be retried), and `app.py`'s `run()` starts a background
+  thread (`_exit_after_success`) that waits on it, waits
+  `TETON_EXIT_GRACE_S` seconds (default 5, generous margin over
+  `app.js`'s 1s status-poll interval) so the configurator's last
+  `/api/status` poll can still land on "connected", then calls
+  `.shutdown()` on both the main HTTPS server and the captive-portal
+  server (both now built with `werkzeug.serving.make_server()` instead
+  of Flask's `app.run()`/`captive_app.run()`, specifically so a server
+  object with a real, version-stable `.shutdown()` exists to call from
+  another thread). The process then exits cleanly (status 0), which is
+  what `Restart=on-failure` (not `always`) in
+  `systemd/teton-provisioning.service` was already written to expect.
+  Settable to the old always-on behavior with `TETON_EXIT_ON_SUCCESS=0`.
+  Covered by `tests/test_session.py` (event set only on real success)
+  and `tests/test_app.py` (`_exit_after_success` actually stops two
+  real werkzeug servers bound to ephemeral ports). Not yet re-verified
+  on real hardware; the simulate-mode tests exercise the shutdown
+  mechanism itself, not a real NetworkManager join triggering it.
 - Werkzeug's own dev server is still what runs in production here
   (`WARNING: This is a development server...` is visible in every
   real-hardware log in this file). Fine for one technician at a time,

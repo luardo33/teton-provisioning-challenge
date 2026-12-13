@@ -1,9 +1,14 @@
 import os
+import socket
 import sys
+import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
 import pytest
+from flask import Flask
+from werkzeug.serving import make_server
 
 import app as app_module
 import crypto_utils as crypto
@@ -81,20 +86,23 @@ def test_out_of_order_request_gets_a_generic_message_not_an_internal_one(client)
 # server down with it
 
 
-def test_run_captive_app_swallows_a_bind_failure(caplog):
-    """A bind failure (no root, port already taken) happens inside the
-    background thread's target function, not at Thread.start(); it must
-    be caught there and logged, never left to crash that thread (which
-    would otherwise just print an unhandled traceback, not take the
-    process down, but also not say anything useful)."""
+def test_start_captive_portal_swallows_a_bind_failure(monkeypatch, caplog):
+    """A bind failure (no root, port already taken) happens when
+    constructing the werkzeug server, before any thread is started; it
+    must be caught there and logged, and the function must return None
+    rather than raise, never taking the real HTTPS server down with it."""
 
-    class _FakeApp:
-        def run(self, **kwargs):
-            raise OSError("Permission denied")
+    def _fail(*args, **kwargs):
+        raise OSError("Permission denied")
+
+    monkeypatch.setattr(app_module, "make_server", _fail)
+    fresh_session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = fresh_session.start()
 
     with caplog.at_level("WARNING", logger="teton.app"):
-        app_module._run_captive_app(_FakeApp(), "0.0.0.0", 80)  # must not raise
+        result = app_module._start_captive_portal("0.0.0.0", pairing, pairing.server_url)
 
+    assert result is None
     assert "Could not start captive-portal HTTP listener" in caplog.text
 
 
@@ -104,9 +112,98 @@ def test_start_captive_portal_is_a_no_op_when_disabled_via_env(monkeypatch, capl
     pairing = fresh_session.start()
 
     with caplog.at_level("INFO", logger="teton.app"):
-        app_module._start_captive_portal("0.0.0.0", pairing, pairing.server_url)
+        result = app_module._start_captive_portal("0.0.0.0", pairing, pairing.server_url)
 
+    assert result is None
     assert "disabled" in caplog.text.lower()
+
+
+def _free_tcp_port() -> int:
+    """A free, unprivileged port for a test to bind to. CAPTIVE_PORT=0
+    means something different in this codebase (disabled, see above),
+    so a real port number is needed here, not that sentinel."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_start_captive_portal_returns_the_running_server_on_success(monkeypatch):
+    """_exit_after_success needs a real handle to shut this down later;
+    confirm the happy path actually returns one, bound to a free,
+    unprivileged port so this test needs no special privileges."""
+    monkeypatch.setattr(app_module, "CAPTIVE_PORT", _free_tcp_port())
+    fresh_session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = fresh_session.start()
+    server = app_module._start_captive_portal("127.0.0.1", pairing, pairing.server_url)
+    try:
+        assert server is not None
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+
+
+# -- app.py's own exit-after-success watcher: app.py is meant to run once
+# per boot and stop once it has actually done its job (see CLAUDE.md),
+# not keep serving forever after a successful join with no one watching
+
+
+def _make_test_server():
+    """A tiny real werkzeug server bound to an OS-assigned ephemeral
+    port, standing in for app.py's main_server/captive_server in these
+    tests. Using a real server (not a mock) is what actually proves
+    server.shutdown() called from another thread works the way
+    _exit_after_success depends on, not just that the function calls it."""
+    stub_app = Flask("teton-test-stub")
+
+    @stub_app.get("/")
+    def _root():
+        return "ok"
+
+    server = make_server("127.0.0.1", 0, stub_app)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_exit_after_success_waits_for_the_connected_event_before_shutting_down():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    captive_server, captive_thread = _make_test_server()
+
+    watcher = threading.Thread(
+        target=app_module._exit_after_success,
+        args=(session, main_server, captive_server, 0),
+        daemon=True,
+    )
+    watcher.start()
+
+    # Not connected yet: both servers must still be serving.
+    time.sleep(0.2)
+    assert main_thread.is_alive()
+    assert captive_thread.is_alive()
+
+    session.connected_event.set()
+    main_thread.join(timeout=5)
+    captive_thread.join(timeout=5)
+    watcher.join(timeout=5)
+
+    assert not main_thread.is_alive()
+    assert not captive_thread.is_alive()
+
+
+def test_exit_after_success_tolerates_no_captive_server():
+    """CAPTIVE_PORT=0 or a bind failure means captive_server is None;
+    the watcher must not blow up trying to shut down something that was
+    never started."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    session.connected_event.set()  # already connected, no waiting needed
+
+    app_module._exit_after_success(session, main_server, None, 0)  # must not raise
+
+    main_thread.join(timeout=5)
+    assert not main_thread.is_alive()
 
 
 # -- /api/provision rate limiting: a second device on the AP must not be

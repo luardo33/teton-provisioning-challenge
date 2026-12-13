@@ -117,6 +117,12 @@ class ProvisioningSession:
     _session_key: Optional[bytes] = field(default=None, init=False)
     _error: Optional[str] = field(default=None, init=False)
     _last_ip: Optional[str] = field(default=None, init=False)
+    # Set once, only on an actual successful join (never on a failed
+    # attempt, including one that will be retried). app.py's run() waits
+    # on this from a background thread to know when it is safe to shut
+    # the process down, since this is meant to run once per boot, not
+    # keep serving forever after the job it exists for is already done.
+    connected_event: threading.Event = field(default_factory=threading.Event, init=False)
 
     def __post_init__(self):
         self._keypair = crypto.KeyPair.generate()
@@ -306,6 +312,7 @@ class ProvisioningSession:
             self._last_ip = self._nm.current_ip_address(self.interface)
             logger.info("Connected to target network, ip=%s", self._last_ip)
             self._mark_provisioned()
+            self.connected_event.set()
         else:
             # Deliberately generic: this message lands in self._error,
             # which GET /api/status reports with no PIN gating at all

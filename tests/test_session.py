@@ -60,6 +60,41 @@ def test_full_provisioning_flow_simulated():
     assert session.status()["ip"] is not None
 
 
+def test_connected_event_is_set_only_on_an_actual_successful_join():
+    """app.py's _exit_after_success waits on this event to know when it
+    is safe to shut the process down. It must never fire early (before
+    the join actually succeeds) and must never fire at all on a failed
+    attempt, including one that is about to be retried, or the server
+    would vanish out from under a technician who just mistyped a
+    password."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    assert not session.connected_event.is_set()
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "hunter2hunter2"})
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert session.state == State.CONNECTED
+    assert session.connected_event.is_set()
+
+
+def test_connected_event_stays_unset_after_a_failed_join(monkeypatch):
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    # Force the simulated join to fail, the same technique other tests
+    # in this file use (see the NetworkManager.connect_to_network
+    # monkeypatches elsewhere), without needing a real failure scenario
+    # wired all the way through just for this one assertion.
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "wrong"})
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert session.state == State.FAILED
+    assert not session.connected_event.is_set()
+
+
 def test_correct_pin_logs_acceptance_before_decrypting(caplog):
     """A clear positive confirmation, not just the absence of the
     rejection warning, so a log read top to bottom shows PIN accepted,

@@ -60,6 +60,7 @@ import threading
 import time
 
 from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.serving import make_server
 
 from provisioning_session import ProvisioningSession
 
@@ -129,6 +130,21 @@ CAPTIVE_PORT = int(os.environ.get("TETON_CAPTIVE_PORT", "80"))
 # the same AP, including the real technician on a different IP.
 PROVISION_RATE_LIMIT_MAX_ATTEMPTS = int(os.environ.get("TETON_PROVISION_RATE_LIMIT_MAX", "5"))
 PROVISION_RATE_LIMIT_WINDOW_S = float(os.environ.get("TETON_PROVISION_RATE_LIMIT_WINDOW_S", "300"))
+# This process is meant to run once per boot, only until a device has
+# actually joined a real network (see provisioning_session.py's module
+# docstring and PROVISIONED_MARKER_PATH). EXIT_ON_SUCCESS is what
+# actually fulfills that: without it, app.py used to keep serving
+# forever after a successful join, with no one watching, until a
+# technician killed it by hand. See CLAUDE.md's history on this.
+# Settable to "0" to keep the old behavior, mainly useful for a manual
+# session where you want to keep the page up after success to read logs.
+EXIT_ON_SUCCESS = os.environ.get("TETON_EXIT_ON_SUCCESS", "1") != "0"
+# Grace period between seeing a successful join and actually shutting
+# the servers down. Exists so app.js's pollStatus() (one GET
+# /api/status per second) has time to land on the "connected" state at
+# least once before this server disappears out from under it; 5s is
+# generous margin over that 1s interval, not a tuned minimum.
+EXIT_GRACE_S = float(os.environ.get("TETON_EXIT_GRACE_S", "5"))
 
 session = ProvisioningSession(interface=INTERFACE, simulate=SIMULATE)
 
@@ -221,30 +237,67 @@ def api_debug_pin():
     return jsonify({"pin": session.pin_for_testing()})
 
 
-def _run_captive_app(captive_app, host: str, port: int) -> None:
-    """Runs in its own background thread. A bind failure here (no root,
+def _run_server(server, name: str) -> None:
+    """Runs a werkzeug server's blocking serve_forever() loop in its own
+    background thread, until something calls server.shutdown() (see
+    _exit_after_success below, which is the normal way this now
+    happens). Any other exception escaping the loop would otherwise just
+    vanish silently in a daemon thread; logging it here is the only way
+    it would ever be noticed."""
+    try:
+        server.serve_forever()
+    except Exception:  # noqa: BLE001
+        logger.exception("%s server loop exited unexpectedly", name)
+
+
+def _start_captive_portal(host: str, pairing, secure_url: str):
+    """Returns the running werkzeug server (so _exit_after_success can
+    shut it down later), or None if captive-portal support is disabled
+    or the port could not be bound. A bind failure here (no root,
     something else already on the port) must never take down the real
     HTTPS provisioning server: it only means a phone never gets the
     automatic captive-portal pop-up and has to open a browser by hand,
     exactly as before this feature existed."""
-    try:
-        captive_app.run(host=host, port=port, debug=False, use_reloader=False)
-    except OSError as exc:
-        logger.warning("Could not start captive-portal HTTP listener on port %d: %s", port, exc)
-
-
-def _start_captive_portal(host: str, pairing, secure_url: str) -> None:
     if CAPTIVE_PORT == 0:
         logger.info("Captive-portal HTTP listener disabled (TETON_CAPTIVE_PORT=0)")
-        return
+        return None
     import captive_portal
 
     captive_app = captive_portal.build_app(pairing, secure_url)
-    thread = threading.Thread(
-        target=_run_captive_app, args=(captive_app, host, CAPTIVE_PORT), daemon=True
-    )
+    try:
+        captive_server = make_server(host, CAPTIVE_PORT, captive_app)
+    except OSError as exc:
+        logger.warning("Could not start captive-portal HTTP listener on port %d: %s", CAPTIVE_PORT, exc)
+        return None
+
+    thread = threading.Thread(target=_run_server, args=(captive_server, "captive-portal"), daemon=True)
     thread.start()
     logger.info("Captive-portal HTTP listener starting on port %d", CAPTIVE_PORT)
+    return captive_server
+
+
+def _exit_after_success(session: ProvisioningSession, main_server, captive_server, grace_s: float) -> None:
+    """Waits for an actual successful join, then stops both listeners so
+    this process exits cleanly instead of serving forever with no one
+    watching. A clean exit (status 0) matters specifically because
+    systemd/teton-provisioning.service uses Restart=on-failure, not
+    Restart=always: that unit was already written for a one-shot,
+    once-per-boot process, this is what makes app.py actually behave
+    like one. See CLAUDE.md for the history of this gap.
+
+    Never fires on a failed attempt, including one that is about to be
+    retried (session.connected_event is only set on the CONNECTED
+    branch of _connect_in_background), so a technician can keep
+    retrying after a bad password without the server vanishing under
+    them.
+    """
+    session.connected_event.wait()
+    logger.info("Provisioning succeeded, exiting in %.0fs so the last status poll can land", grace_s)
+    time.sleep(grace_s)
+    logger.info("Shutting down, provisioning is done for this boot")
+    if captive_server is not None:
+        captive_server.shutdown()
+    main_server.shutdown()
 
 
 def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"):
@@ -254,10 +307,13 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
     # interface name, simulate mode left on by accident) have no visible
     # symptom in the log until something downstream fails confusingly.
     logger.info(
-        "Starting Teton provisioning service: interface=%s simulate=%s captive_port=%d",
+        "Starting Teton provisioning service: interface=%s simulate=%s captive_port=%d "
+        "exit_on_success=%s exit_grace_s=%.0f",
         INTERFACE,
         SIMULATE,
         CAPTIVE_PORT,
+        EXIT_ON_SUCCESS,
+        EXIT_GRACE_S,
     )
     pairing = session.start()
     import qr_display
@@ -282,11 +338,25 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
     ap_ip = urlparse(pairing.server_url).hostname
     gen_cert.generate_self_signed_cert(cert_path, key_path, ip_address=ap_ip)
 
-    _start_captive_portal(host, pairing, secure_url=pairing.server_url)
+    captive_server = _start_captive_portal(host, pairing, secure_url=pairing.server_url)
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    app.run(host=host, port=port, ssl_context=ctx)
+    main_server = make_server(host, port, app, ssl_context=ctx)
+
+    if EXIT_ON_SUCCESS:
+        threading.Thread(
+            target=_exit_after_success,
+            args=(session, main_server, captive_server, EXIT_GRACE_S),
+            daemon=True,
+        ).start()
+
+    logger.info("Serving setup page at %s", pairing.server_url)
+    main_server.serve_forever()
+    main_server.server_close()
+    if captive_server is not None:
+        captive_server.server_close()
+    logger.info("Provisioning service stopped")
 
 
 if __name__ == "__main__":
