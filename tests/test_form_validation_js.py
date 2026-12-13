@@ -8,10 +8,13 @@ everything else, rather than needing a separate step someone has to
 remember to run.
 
 This project has no Node-based test framework and no package.json; this
-is a single plain Node script, see its own docstring for why. If Node
-is not installed wherever this runs, that one check is skipped, not
-failed: Node is not otherwise a dependency of this project, and a
-missing *optional* tool should not take down the rest of the suite.
+is a single plain Node script, see its own docstring for why. Node
+itself is already a dependency of this project (scripts/setup.sh
+installs it for scripts/node_configurator_sim.js, see README.md), so
+this does not introduce a new toolchain, only one more small use of a
+tool already required. The skip below is just defensive: if Node
+happens to be missing from wherever this runs anyway, this one check
+is skipped rather than failing the rest of the suite.
 """
 
 import os
