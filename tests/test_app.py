@@ -384,3 +384,37 @@ def test_api_status_has_no_error_while_still_waiting_for_credentials(client):
     body = resp.get_json()
     assert body["state"] == "waiting_for_credentials"
     assert body["error"] is None
+
+
+# -- GET /help: the full setup guide, rendered live, for a technician
+# stuck on this page with no laptop or repo clone handy ----------------
+
+
+def test_help_page_serves_the_rendered_guide(client):
+    resp = client.get("/help")
+    assert resp.status_code == 200
+    assert b"Teton Device: step-by-step configuration guide" in resp.data
+
+
+def test_help_page_rewrites_image_references_to_its_own_image_route(client):
+    resp = client.get("/help")
+    body = resp.get_data(as_text=True)
+    assert 'src="/help/images/' in body
+    assert 'src="images/' not in body
+
+
+def test_help_page_has_a_link_back_to_the_setup_page(client):
+    resp = client.get("/help")
+    body = resp.get_data(as_text=True)
+    assert 'href="/"' in body
+
+
+def test_help_images_route_serves_a_real_guide_image(client):
+    resp = client.get("/help/images/01-setup-complete.jpg")
+    assert resp.status_code == 200
+    assert resp.content_type.startswith("image/")
+
+
+def test_help_images_route_404s_for_a_nonexistent_file(client):
+    resp = client.get("/help/images/does-not-exist.jpg")
+    assert resp.status_code == 404

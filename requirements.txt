@@ -3,3 +3,5 @@ cryptography>=42.0
 qrcode[pil]>=7.4
 requests>=2.31
 pytest>=8.0
+markdown>=3.5
+xhtml2pdf>=0.2.11

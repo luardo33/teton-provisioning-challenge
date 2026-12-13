@@ -101,6 +101,7 @@ _configure_logging()
 logger = logging.getLogger("teton.app")
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "configurator_web", "static")
+DOCS_IMAGES_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "docs", "images")
 
 app = Flask(__name__, static_folder=None)
 
@@ -174,6 +175,26 @@ def index():
 @app.get("/<path:filename>")
 def static_files(filename):
     return send_from_directory(STATIC_DIR, filename)
+
+
+@app.get("/help")
+def help_page():
+    """Renders docs/CONFIGURATION_GUIDE.md on the fly, so a non-technical
+    technician stuck on this page has the full step-by-step guide one
+    tap away, without needing a laptop, a repo clone, or network access
+    beyond this device's own setup AP. See guide_render.py for why this
+    renders fresh per request rather than a cached/precomputed copy."""
+    import guide_render
+
+    return guide_render.render_guide_html(
+        image_url_prefix="/help/images/",
+        back_link='<p class="back-link"><a href="/">&larr; Back to setup</a></p>',
+    )
+
+
+@app.get("/help/images/<path:filename>")
+def help_images(filename):
+    return send_from_directory(DOCS_IMAGES_DIR, filename)
 
 
 @app.get("/api/pair")

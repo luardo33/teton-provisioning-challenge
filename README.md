@@ -51,6 +51,14 @@ scripts/node_configurator_sim.js
 tests/                pytest suite: crypto roundtrip, tamper detection,
                       and the full session state machine.
 docs/ARCHITECTURE.md  Design rationale, threat model, scaling notes.
+docs/CONFIGURATION_GUIDE.md
+                      Step-by-step technician guide with real-hardware
+                      screenshots. Also served live by the device
+                      itself at GET /help (see device/guide_render.py),
+                      and available as docs/CONFIGURATION_GUIDE.pdf for
+                      anyone who would rather not clone the repo at all
+                      (regenerate it with scripts/build_docs_pdf.py
+                      after editing the guide).
 evidence/             Saved transcripts from real runs of demo.sh.
 ```
 
