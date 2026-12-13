@@ -44,6 +44,18 @@ TARGET_CONNECTION_NAME = "teton-target-network"
 # message, and CLAUDE.md for the full real-hardware writeup.
 TARGET_SECRET_MISSING_MARKER = "Secrets were required, but not provided"
 
+# Confirmed a second time on real hardware (see CLAUDE.md): two attempts
+# roughly 10 seconds apart, each doing its own delete/rewrite/reload,
+# both failed with this exact message. The join only succeeded once a
+# human restarted the whole setup AP and resubmitted close to a minute
+# later. The retry below previously moved straight to its second attempt
+# with no real delay; the only thing that correlated with success so far
+# is wall-clock time for NetworkManager to settle, not a second write by
+# itself, so the retry now waits for some of that before trying again.
+# This is a pragmatic mitigation chosen from what was actually observed,
+# not a confirmed root-cause fix.
+TARGET_RETRY_BACKOFF_S = 5.0
+
 # NetworkManager's "shared" hotspot mode (used by `nmcli device wifi
 # hotspot`, see start_access_point) runs its own dnsmasq instance for
 # the AP, and that instance reads every *.conf file in this directory
@@ -488,8 +500,18 @@ class NetworkManager:
         view of the connection to show the secret before calling
         "connection up" at all. None of this is a confirmed root-cause fix
         (nothing here runs under real nmcli in CI); the bounded retry
-        stays in place as a safety net either way. See CLAUDE.md for the
-        full writeup.
+        stays in place as a safety net either way.
+
+        Seen a third time since then, still with this same message. What
+        is not fully clear from that run's own log is whether this
+        function's one internal retry also fired and also failed, or
+        whether only the first attempt was captured; either way, the only
+        thing that actually recovered it was a human restarting the whole
+        setup AP and resubmitting roughly a minute later, not a second
+        quick write. TARGET_RETRY_BACKOFF_S now puts a real wait in front
+        of this function's own retry for that reason, a pragmatic
+        response to what was observed, still not a confirmed root-cause
+        fix. See CLAUDE.md for the full writeup.
         """
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
@@ -551,10 +573,13 @@ class NetworkManager:
             if attempt < max_attempts and TARGET_SECRET_MISSING_MARKER in result.stderr:
                 logger.info(
                     "Join failed with nmcli reporting the secret as "
-                    "missing right after a reload, retrying once (known "
-                    "real-hardware timing issue, see CLAUDE.md)"
+                    "missing right after a reload, waiting %.0fs before "
+                    "retrying once (known real-hardware timing issue, see "
+                    "CLAUDE.md)",
+                    TARGET_RETRY_BACKOFF_S,
                 )
                 self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)
+                time.sleep(TARGET_RETRY_BACKOFF_S)
                 continue
 
             logger.error("Failed to join target network: %s", result.stderr.strip())

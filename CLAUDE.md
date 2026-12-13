@@ -187,6 +187,25 @@ application-layer encryption on top of WPA2. Full design rationale is in
   re-tested on real hardware against the actual race; it is a
   reasoned attempt based on how NetworkManager's keyfile plugin and
   secret flags work, not a confirmed fix.
+- That re-test happened, on a fifth real-hardware run, with the
+  `psk-flags=0`/targeted-load change above already in place: the join
+  still failed once with the exact same `Secrets were required, but not
+  provided` message, confirming this race is real on this hardware, not
+  just a one-off. The pasted terminal log from that run only shows one
+  failure block before the technician restarted the setup AP and
+  resubmitted roughly a minute later, which then succeeded immediately;
+  whether this function's own bounded retry also fired and also failed
+  in between, or only the first attempt happened, is not fully clear
+  from that log alone. Either way, the only thing that actually
+  recovered the join was real wall-clock time plus a fresh AP, not a
+  second quick write, so `connect_to_network()` now waits
+  `TARGET_RETRY_BACKOFF_S` (5s) before its own retry instead of retrying
+  immediately, on the theory that a short deliberate wait buys some of
+  what the minute-long human retry got for free. Covered by
+  `tests/test_network_manager.py::test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing`,
+  which now also asserts the backoff sleep happens. This is still a
+  pragmatic response to what was observed, not a confirmed root-cause
+  fix, and still not proven on real hardware against the actual race.
 - Added `GET /help`: the full `docs/CONFIGURATION_GUIDE.md` guide,
   rendered live by `device/guide_render.py` and linked from the
   configurator page, so a technician stuck mid-setup has the complete

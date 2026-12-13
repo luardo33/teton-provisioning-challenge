@@ -219,12 +219,16 @@ def test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing(t
     ]
     with patch("network_manager.subprocess.run", side_effect=responses) as run_mock, patch(
         "network_manager.time.sleep"
-    ):
+    ) as sleep_mock:
         result = nm.connect_to_network("wlo1", "Bunkeren", "secret", timeout_s=5, scan_timeout_s=5)
 
     assert result is True
     up_calls = [c.args[0] for c in run_mock.call_args_list if c.args[0][1:3] == ["connection", "up"]]
     assert len(up_calls) == 2
+    # The retry now waits TARGET_RETRY_BACKOFF_S before its second attempt
+    # (see network_manager.TARGET_RETRY_BACKOFF_S), confirmed real on real
+    # hardware a second time: an immediate retry alone was not enough.
+    assert network_manager.TARGET_RETRY_BACKOFF_S in [c.args[0] for c in sleep_mock.call_args_list]
 
 
 def test_connect_to_network_gives_up_after_the_retry_also_fails_with_secret_missing(tmp_path, monkeypatch):
