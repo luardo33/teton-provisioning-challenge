@@ -74,7 +74,7 @@ def generate_self_signed_cert(
     with open(cert_path, "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
 
-    print(f"Wrote {cert_path} and {key_path}")
+    print(f"Wrote {cert_path} and {key_path}", flush=True)
 
 
 if __name__ == "__main__":

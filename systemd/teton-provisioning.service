@@ -32,6 +32,18 @@ Type=simple
 WorkingDirectory=/opt/teton-provisioning-challenge/device
 ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/app.py
 
+# Standard practice for any Python process run under systemd, not
+# specific to this project: stdout is a pipe to journald here, never a
+# tty, so Python fully buffers it instead of flushing per line. Without
+# this, app.py's startup banner (the only place the setup AP's
+# password, fingerprint, and PIN are shown) can sit unflushed in the
+# buffer for as long as the process runs waiting for a configurator,
+# invisible in `journalctl` the whole time. Caught on real hardware the
+# first time this ran under systemd instead of an interactive terminal;
+# the print() calls themselves were also given flush=True as a second,
+# independent fix, see device/app.py.
+Environment=PYTHONUNBUFFERED=1
+
 # TETON_SIMULATE=0 is the one setting baked into the unit itself: a
 # packaged, production build of this service always drives the real
 # nmcli calls, never the simulate-mode logging stand-in. That is a

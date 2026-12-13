@@ -171,14 +171,18 @@ The terminal prints a QR code and the same information as text: the
 temporary network name, its one-time password, the URL to open, the
 fingerprint to check, and the one-time PIN. On a headless device
 without a screen, this same text output is what a technician would
-read from a connected console (serial, HDMI, or SSH). A printed label
-is **not** a substitute for this today: both the fingerprint and the
-PIN are generated fresh every session, so neither can be fixed on a
-label the way a device's serial number can. Making a label-only,
-console-free device work would need a design change, not just a
-workflow change; see `docs/ARCHITECTURE.md` section 6, item 6 for what
-that would actually take and why the fingerprint and the PIN need
-different fixes.
+read from a connected serial or HDMI console. SSH only works here if
+the device already has some other network path up, independent of the
+Wi-Fi being provisioned, such as a wired management port, since a
+Wi-Fi-only device has no network to SSH into until this same process
+finishes, so it is not a general fallback the way a physically
+connected console is. A printed label is **not** a substitute for this
+today: both the fingerprint and the PIN are generated fresh every
+session, so neither can be fixed on a label the way a device's serial
+number can. Making a label-only, console-free device work would need a
+design change, not just a workflow change; see `docs/ARCHITECTURE.md`
+section 6, item 6 for what that would actually take and why the
+fingerprint and the PIN need different fixes.
 
 ### Installing as a systemd service (optional, recommended for a real device)
 

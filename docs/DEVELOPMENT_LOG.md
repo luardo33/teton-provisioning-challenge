@@ -362,3 +362,45 @@ depends on whatever the invoking shell happens to export. Re-verified
 by reproducing the failing condition directly
 (`TETON_CAPTIVE_PORT=0 python3 -m pytest tests/`, 178 passed) rather
 than only confirming it some other way.
+
+## First real run under systemd itself: the pairing banner never reached the log
+
+After installing the `.deb` and starting `teton-provisioning.service` for
+the first time on real hardware (not just `systemctl daemon-reload` and
+an install/remove/purge cycle, the service actually running under a
+real systemd PID 1), the AP came up for real on `wlo1`, simulate mode
+was correctly off, and the log showed everything up through "Serving
+setup page at...". What never appeared anywhere in
+`journalctl -u teton-provisioning.service` was the pairing banner
+itself, the QR code and the plain-text AP password, fingerprint, and
+PIN that `device/app.py` prints right after `session.start()`.
+
+Root cause: that banner is a plain `print()`, not `logger.info()` like
+the rest of the codebase, because logging's formatter would prefix
+every line of the QR/box-drawing output and destroy its alignment.
+Under an interactive terminal, Python line-buffers stdout, so the
+banner shows up immediately, which is why this had never been seen
+before, every previous real-hardware run used `sudo python3 app.py` by
+hand in a terminal. Under systemd, stdout is a pipe to journald, never
+a tty, so Python fully buffers it instead, and the banner sat in that
+buffer for as long as the process kept running waiting for a
+configurator, which in production could be indefinitely.
+
+Fixed two ways, deliberately redundant: `flush=True` on the specific
+`print()` calls in `device/app.py` and `device/gen_cert.py` that a
+technician actually needs to see immediately, and
+`Environment=PYTHONUNBUFFERED=1` added to
+`systemd/teton-provisioning.service`, the standard fix for any Python
+process run under systemd, covering this and any future stdout output
+the same way. Covered by a new `test_stdout_is_unbuffered` in
+`tests/test_systemd_unit.py`.
+
+While investigating this, README.md and docs/ARCHITECTURE.md's own
+description of the headless-device fallback ("a connected console:
+serial, HDMI, or SSH") turned out to have a real gap of its own: SSH
+assumes the device is already reachable over some network, but a
+Wi-Fi-only device has no network to SSH into until this exact process
+finishes. Listing SSH as equivalent to serial or HDMI overstated it;
+corrected in both files to say SSH only applies if the device already
+has some other network path up, independent of the Wi-Fi being
+provisioned.

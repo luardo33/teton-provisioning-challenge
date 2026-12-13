@@ -473,7 +473,12 @@ Changes that would be needed:
 6. **A fixed per-unit identity key for devices with no screen or
    console at all.** Section 3's fingerprint check assumes a human can
    read live text off the device at the moment of provisioning (a
-   screen, or a connected serial/HDMI/SSH console), because
+   screen, or a connected serial/HDMI console, or SSH if the device
+   happens to have some other network path already up independent of
+   the Wi-Fi being provisioned, such as a wired management port; a
+   Wi-Fi-only device has no network to SSH into yet, precisely because
+   it has not been provisioned, so SSH is not a general fallback the
+   way serial or HDMI are), because
    `KeyPair.generate()` in `provisioning_session.py` creates a brand new
    key pair, and therefore a brand new fingerprint, every session. That
    is deliberate for the ECDH key actually used to encrypt the Wi-Fi

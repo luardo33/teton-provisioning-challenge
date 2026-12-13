@@ -71,6 +71,19 @@ def test_production_default_is_not_simulate_mode():
     assert "Environment=TETON_SIMULATE=0" in unit
 
 
+def test_stdout_is_unbuffered():
+    """Caught on real hardware the first time this unit actually ran
+    under systemd: stdout is a pipe to journald there, never a tty, so
+    Python fully buffers it instead of flushing per line. Without this,
+    app.py's startup banner, the only place the setup AP's password,
+    fingerprint, and PIN are shown, can sit unflushed for as long as the
+    process runs waiting for a configurator, invisible in `journalctl`
+    the whole time. device/app.py's own print() calls were also given
+    flush=True as a second, independent fix."""
+    unit = _read_unit()
+    assert "Environment=PYTHONUNBUFFERED=1" in unit
+
+
 def test_interface_name_is_not_hardcoded_in_the_shipped_unit():
     """Regression guard for the original design: this unit used to
     hardcode Environment=TETON_WIFI_INTERFACE=wlan0 and told the

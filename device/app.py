@@ -339,10 +339,18 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
     pairing = session.start()
     import qr_display
 
-    print(qr_display.render_qr_terminal(pairing))
+    # flush=True matters here specifically: under systemd (or any run
+    # where stdout is not a tty), Python fully buffers stdout instead of
+    # flushing per line, so this banner, the only place the AP password,
+    # fingerprint, and PIN are shown, could sit unflushed in the buffer
+    # for as long as the process keeps running waiting for a
+    # configurator, invisible in `journalctl` the whole time. Caught on
+    # real hardware the first time this ran under systemd instead of an
+    # interactive terminal.
+    print(qr_display.render_qr_terminal(pairing), flush=True)
     try:
         qr_display.render_qr_png(pairing, "pairing_qr.png")
-        print("QR code also saved to pairing_qr.png")
+        print("QR code also saved to pairing_qr.png", flush=True)
     except Exception as exc:  # noqa: BLE001 - PNG rendering is a nice-to-have
         logger.warning("Could not render QR PNG: %s", exc)
 
