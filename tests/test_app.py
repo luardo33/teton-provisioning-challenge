@@ -144,7 +144,7 @@ def test_start_captive_portal_returns_the_running_server_on_success(monkeypatch)
 
 
 # -- app.py's own exit-after-success watcher: app.py is meant to run once
-# per boot and stop once it has actually done its job (see CLAUDE.md),
+# per boot and stop once it has actually done its job (see docs/DEVELOPMENT_LOG.md),
 # not keep serving forever after a successful join with no one watching
 
 

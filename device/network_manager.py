@@ -41,10 +41,10 @@ TARGET_CONNECTION_NAME = "teton-target-network"
 # after deleting and rewriting a same-named keyfile connection, then
 # reloading, can report the secret as missing even though the keyfile on
 # disk already has it. See connect_to_network()'s retry around this exact
-# message, and CLAUDE.md for the full real-hardware writeup.
+# message, and docs/DEVELOPMENT_LOG.md for the full real-hardware writeup.
 TARGET_SECRET_MISSING_MARKER = "Secrets were required, but not provided"
 
-# Confirmed a second time on real hardware (see CLAUDE.md): two attempts
+# Confirmed a second time on real hardware (see docs/DEVELOPMENT_LOG.md): two attempts
 # roughly 10 seconds apart, each doing its own delete/rewrite/reload,
 # both failed with this exact message. The join only succeeded once a
 # human restarted the whole setup AP and resubmitted close to a minute
@@ -447,7 +447,7 @@ class NetworkManager:
             # here makes that explicit in the file itself, so there is
             # nothing left to infer: this was seen as a plausible
             # contributor to the real-hardware race, not a confirmed single
-            # cause, see CLAUDE.md.
+            # cause, see docs/DEVELOPMENT_LOG.md.
             "psk-flags=0\n"
             "\n"
             "[ipv4]\n"
@@ -511,7 +511,7 @@ class NetworkManager:
         quick write. TARGET_RETRY_BACKOFF_S now puts a real wait in front
         of this function's own retry for that reason, a pragmatic
         response to what was observed, still not a confirmed root-cause
-        fix. See CLAUDE.md for the full writeup.
+        fix. See docs/DEVELOPMENT_LOG.md for the full writeup.
         """
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
@@ -557,7 +557,7 @@ class NetworkManager:
             # connection's secret as missing immediately after a
             # delete+rewrite (TARGET_SECRET_MISSING_MARKER), though the
             # exact root cause is still not confirmed, since nothing here
-            # runs under real nmcli in CI. See CLAUDE.md.
+            # runs under real nmcli in CI. See docs/DEVELOPMENT_LOG.md.
             self._run(["connection", "load", profile_path])
             if not self._wait_for_secret_loaded():
                 logger.debug(
@@ -575,7 +575,7 @@ class NetworkManager:
                     "Join failed with nmcli reporting the secret as "
                     "missing right after a reload, waiting %.0fs before "
                     "retrying once (known real-hardware timing issue, see "
-                    "CLAUDE.md)",
+                    "docs/DEVELOPMENT_LOG.md)",
                     TARGET_RETRY_BACKOFF_S,
                 )
                 self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)

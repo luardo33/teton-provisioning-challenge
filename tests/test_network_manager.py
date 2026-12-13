@@ -112,7 +112,7 @@ def test_connect_to_network_loads_the_written_profile_file_directly(tmp_path, mo
     up one new or changed keyfile, and was the other half (with
     psk-flags=0) of the attempted fix for nmcli occasionally reporting
     this connection's secret as missing right after a delete+rewrite.
-    See TARGET_SECRET_MISSING_MARKER and CLAUDE.md."""
+    See TARGET_SECRET_MISSING_MARKER and docs/DEVELOPMENT_LOG.md."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
@@ -147,7 +147,7 @@ def test_connect_to_network_simulate_mode_never_shells_out(tmp_path, monkeypatch
 
 
 # -- _wait_for_secret_loaded: the fix for the real-hardware "secrets were
-# required, but not provided" failure (see CLAUDE.md) --
+# required, but not provided" failure (see docs/DEVELOPMENT_LOG.md) --
 
 
 def test_wait_for_secret_loaded_returns_true_once_nmcli_reports_it():
@@ -181,7 +181,7 @@ def test_wait_for_secret_loaded_gives_up_after_the_timeout():
 
 
 # -- connect_to_network: retrying the real "secrets were required, but not
-# provided" failure seen once on real hardware (see CLAUDE.md) --
+# provided" failure seen once on real hardware (see docs/DEVELOPMENT_LOG.md) --
 
 
 def test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing(tmp_path, monkeypatch):
@@ -831,7 +831,7 @@ def test_remove_single_client_limit_clears_the_stale_dnsmasq_lease_file(tmp_path
     dhcp-lease-max=1, one unexpired lease from an earlier AP session is
     enough to make dnsmasq refuse every DHCP request on a later one, so
     a phone associates at the Wi-Fi layer but never gets an IP. See
-    CLAUDE.md for the real lease-file contents this was diagnosed from."""
+    docs/DEVELOPMENT_LOG.md for the real lease-file contents this was diagnosed from."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))

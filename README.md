@@ -51,6 +51,12 @@ scripts/node_configurator_sim.js
 tests/                pytest suite: crypto roundtrip, tamper detection,
                       and the full session state machine.
 docs/ARCHITECTURE.md  Design rationale, threat model, scaling notes.
+docs/DEVELOPMENT_LOG.md
+                      Chronological log of real bugs found building and
+                      testing this, mostly on real hardware: how each
+                      was diagnosed and what was actually fixed versus
+                      mitigated. Evidence of the development process,
+                      not required reading to use the project.
 docs/CONFIGURATION_GUIDE.md
                       Step-by-step technician guide with real-hardware
                       screenshots. Also served live by the device
@@ -406,7 +412,7 @@ terminal output from that run. The relevant lines:
 
 That same log also shows a real nmcli timing failure on the first
 attempt (`Secrets were required, but not provided`, see
-`docs/ARCHITECTURE.md` and `CLAUDE.md`), and the device's own designed
+`docs/ARCHITECTURE.md` and `docs/DEVELOPMENT_LOG.md`), and the device's own designed
 fallback recovering from it: the setup AP restarted automatically, the
 technician rejoined and resubmitted, and the second attempt succeeded.
 Left in rather than trimmed out, since it is a real example of the

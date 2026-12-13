@@ -136,7 +136,7 @@ PROVISION_RATE_LIMIT_WINDOW_S = float(os.environ.get("TETON_PROVISION_RATE_LIMIT
 # docstring and PROVISIONED_MARKER_PATH). EXIT_ON_SUCCESS is what
 # actually fulfills that: without it, app.py used to keep serving
 # forever after a successful join, with no one watching, until a
-# technician killed it by hand. See CLAUDE.md's history on this.
+# technician killed it by hand. See docs/DEVELOPMENT_LOG.md's history on this.
 # Settable to "0" to keep the old behavior, mainly useful for a manual
 # session where you want to keep the page up after success to read logs.
 EXIT_ON_SUCCESS = os.environ.get("TETON_EXIT_ON_SUCCESS", "1") != "0"
@@ -304,7 +304,7 @@ def _exit_after_success(session: ProvisioningSession, main_server, captive_serve
     systemd/teton-provisioning.service uses Restart=on-failure, not
     Restart=always: that unit was already written for a one-shot,
     once-per-boot process, this is what makes app.py actually behave
-    like one. See CLAUDE.md for the history of this gap.
+    like one. See docs/DEVELOPMENT_LOG.md for the history of this gap.
 
     Never fires on a failed attempt, including one that is about to be
     retried (session.connected_event is only set on the CONNECTED
