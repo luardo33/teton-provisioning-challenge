@@ -29,7 +29,13 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 sudo apt update
-sudo apt install -y python3 python3-pip nodejs npm network-manager
+sudo apt install -y python3 python3-pip nodejs npm network-manager curl
+
+# curl is used by scripts/demo.sh to read the simulate-mode debug PIN
+# endpoint (see device/app.py's /api/debug/pin). It ships on most
+# desktop Ubuntu images but is not guaranteed, a minimal/server or live
+# image can be missing it, so it is installed explicitly rather than
+# assumed.
 
 # Ubuntu's system Python is "externally managed" (PEP 668); without
 # --break-system-packages pip refuses to install anything outside a

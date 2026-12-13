@@ -10,9 +10,22 @@ that the script exits 0.
 import os
 import sys
 
+SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "..", "scripts", "build_docs_pdf.py")
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
 import build_docs_pdf  # noqa: E402
+
+
+def test_script_exists_and_is_executable():
+    # Caught on real hardware: this file had a #!/usr/bin/env python3
+    # shebang and was documented as "regenerate it with
+    # scripts/build_docs_pdf.py", but was missing the executable bit,
+    # same class of bug as scripts/demo.sh, a fresh clone could not run
+    # it as written. Same check as test_setup_script.py and
+    # test_build_deb_script.py use for their own scripts.
+    assert os.path.isfile(SCRIPT_PATH)
+    assert os.access(SCRIPT_PATH, os.X_OK)
 
 
 def test_build_produces_a_real_pdf_with_images_embedded(tmp_path):

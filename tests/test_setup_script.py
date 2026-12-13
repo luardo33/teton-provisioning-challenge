@@ -41,9 +41,12 @@ def test_installs_every_apt_package_both_setup_paths_need():
     # network-manager (real hardware) and nodejs/npm (simulated demo,
     # which drives the browser-side crypto check through Node) both
     # need to be here, since this one script replaces both of
-    # README.md's separate "Setup" sections.
+    # README.md's separate "Setup" sections. curl was missing here
+    # until found on real hardware: scripts/demo.sh calls it to read
+    # the simulate-mode debug PIN, and it is not guaranteed present on
+    # a minimal/live Ubuntu image.
     script = _read_script()
-    for package in ("python3", "python3-pip", "nodejs", "npm", "network-manager"):
+    for package in ("python3", "python3-pip", "nodejs", "npm", "network-manager", "curl"):
         assert package in script, f"{package} missing from scripts/setup.sh"
 
 
