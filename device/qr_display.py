@@ -143,14 +143,9 @@ def render_qr_terminal(pairing_info: PairingInfo) -> str:
         f"   someone standing at this device needs it)\n"
         f"4. Enter your facility's Wi-Fi name and password when asked.\n\n"
         f"{ascii_qr}\n"
-        f"(This QR code only joins the setup Wi-Fi network, confirmed by\n"
-        f"scanning it with a real phone. The automatic pop-up to the setup\n"
-        f"page is best effort: it depends on the phone's OS and is not\n"
-        f"guaranteed on every device, which is why steps 1's fallback and\n"
-        f"step 2's fingerprint check still matter either way. The PIN in\n"
-        f"step 3 is what actually gates /api/provision: it is never sent\n"
-        f"to GET /api/pair or anywhere else over the network, only shown\n"
-        f"here, so it is the one part of this flow that proves whoever is\n"
-        f"submitting credentials has actually seen this device.)\n"
+        f"(If nothing pops up on the phone, that's normal on some phones,\n"
+        f"just follow step 1 by hand. Keep the PIN private: it's how the\n"
+        f"device knows you're the one standing here, not someone else on\n"
+        f"the network.)\n"
     )
     return summary
