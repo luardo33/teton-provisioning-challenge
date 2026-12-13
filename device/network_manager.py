@@ -71,6 +71,20 @@ DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 # different, complementary fix to the PIN, not a replacement for it.
 DHCP_SINGLE_CLIENT_FILE = "10-teton-single-client.conf"
 
+# NetworkManager's shared-mode dnsmasq helper persists its DHCP lease
+# database here, named per interface, independently of which connection
+# (AP name/SSID) is currently using that interface. Seen on real hardware:
+# stop_access_point() deletes the connection, but this file survives that,
+# so a lease handed out during one AP session is still on disk, and still
+# counted as active until its lease time naturally elapses, the next time
+# a fresh AP comes up on the same interface. Combined with
+# dhcp-lease-max=1 above, one stale-but-unexpired lease from an earlier
+# session is enough to make the new dnsmasq refuse every DHCP request on
+# a later run: the phone associates at the Wi-Fi layer but never gets an
+# IP, so it has no route to this device at all. remove_single_client_limit
+# clears this file for exactly that reason, not just the conf snippet.
+NM_DNSMASQ_LEASE_DIR = "/var/lib/NetworkManager"
+
 # NetworkManager watches this directory for connection profile files
 # (*.nmconnection, "keyfile" format). connect_to_network() writes the
 # target network's profile directly here instead of passing the real
@@ -291,11 +305,18 @@ class NetworkManager:
         except OSError as exc:
             logger.warning("Could not write single-client DHCP limit: %s", exc)
 
-    def remove_single_client_limit(self) -> None:
+    def remove_single_client_limit(self, interface: str) -> None:
         """Mirrors disable_captive_dns(): only ever called right after
         stop_access_point() has already torn down the AP connection and
         its dnsmasq along with it, so there is nothing left to restart,
-        just a stale file to clean up before the next AP start."""
+        just stale files to clean up before the next AP start.
+
+        Also clears the interface's dnsmasq lease database, not just the
+        dhcp-lease-max conf snippet: see NM_DNSMASQ_LEASE_DIR's own
+        comment for the real-hardware finding that made this necessary.
+        Without this, dhcp-lease-max=1 can end up enforced against a
+        lease from a previous session rather than the current one,
+        silently refusing the current technician's phone an IP."""
         if self.simulate:
             return
         try:
@@ -304,6 +325,13 @@ class NetworkManager:
                 os.remove(path)
         except OSError as exc:
             logger.warning("Could not remove single-client DHCP limit file: %s", exc)
+        try:
+            lease_path = os.path.join(NM_DNSMASQ_LEASE_DIR, f"dnsmasq-{interface}.leases")
+            if os.path.exists(lease_path):
+                os.remove(lease_path)
+                logger.info("Cleared stale DHCP lease database for %s", interface)
+        except OSError as exc:
+            logger.warning("Could not clear stale DHCP lease database for %s: %s", interface, exc)
 
     def enable_captive_dns(self, ap_ip: str) -> None:
         """Ensures the hijack file matches the AP's real ap_ip, which is

@@ -758,12 +758,13 @@ def test_remove_single_client_limit_removes_the_file(tmp_path, monkeypatch):
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
     nm.limit_ap_to_single_client()
     conf = tmp_path / network_manager.DHCP_SINGLE_CLIENT_FILE
     assert conf.exists()
 
-    nm.remove_single_client_limit()
+    nm.remove_single_client_limit("wlo1")
     assert not conf.exists()
 
 
@@ -773,18 +774,69 @@ def test_remove_single_client_limit_is_a_no_op_if_nothing_to_remove(tmp_path, mo
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
-    nm.remove_single_client_limit()  # must not raise
+    nm.remove_single_client_limit("wlo1")  # must not raise
 
 
 def test_single_client_limit_is_simulated_and_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
     nm = NetworkManager(simulate=True)
     nm.limit_ap_to_single_client()
-    nm.remove_single_client_limit()
+    nm.remove_single_client_limit("wlo1")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_remove_single_client_limit_clears_the_stale_dnsmasq_lease_file(tmp_path, monkeypatch):
+    """Real-hardware finding: stop_access_point() deletes the AP
+    connection, but NetworkManager's shared-mode dnsmasq lease database
+    for the interface survives that untouched. Combined with
+    dhcp-lease-max=1, one unexpired lease from an earlier AP session is
+    enough to make dnsmasq refuse every DHCP request on a later one, so
+    a phone associates at the Wi-Fi layer but never gets an IP. See
+    CLAUDE.md for the real lease-file contents this was diagnosed from."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
+    lease_file = tmp_path / "dnsmasq-wlo1.leases"
+    lease_file.write_text("1797168908 46:f2:5b:81:8d:4c 10.42.0.130 * 01:46:f2:5b:81:8d:4c\n")
+
+    nm = NetworkManager(simulate=False)
+    nm.remove_single_client_limit("wlo1")
+
+    assert not lease_file.exists()
+
+
+def test_remove_single_client_limit_only_clears_the_named_interfaces_lease_file(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
+    other_lease_file = tmp_path / "dnsmasq-eth0.leases"
+    other_lease_file.write_text("unrelated lease\n")
+
+    nm = NetworkManager(simulate=False)
+    nm.remove_single_client_limit("wlo1")
+
+    assert other_lease_file.exists()
+
+
+def test_remove_single_client_limit_lease_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
+    (tmp_path / "dnsmasq-wlo1.leases").write_text("stale\n")
+
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.os.remove", side_effect=OSError("Permission denied")):
+        with caplog.at_level("WARNING", logger="teton.network_manager"):
+            nm.remove_single_client_limit("wlo1")  # must not raise
+    assert "Could not clear stale DHCP lease database" in caplog.text
 
 
 def test_limit_ap_to_single_client_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
@@ -802,9 +854,10 @@ def test_remove_single_client_limit_failure_is_logged_not_raised(tmp_path, monke
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
     nm.limit_ap_to_single_client()
     with patch("network_manager.os.remove", side_effect=OSError("Permission denied")):
         with caplog.at_level("WARNING", logger="teton.network_manager"):
-            nm.remove_single_client_limit()  # must not raise
+            nm.remove_single_client_limit("wlo1")  # must not raise
     assert "Could not remove single-client DHCP limit file" in caplog.text

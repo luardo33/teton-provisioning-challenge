@@ -254,13 +254,15 @@ def test_successful_join_removes_the_single_client_limit(monkeypatch):
     pairing = session.start()
 
     calls = []
-    monkeypatch.setattr(session._nm, "remove_single_client_limit", lambda: calls.append("removed"))
+    monkeypatch.setattr(
+        session._nm, "remove_single_client_limit", lambda interface: calls.append(interface)
+    )
 
     _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
     _wait_for_state(session, {State.CONNECTED, State.FAILED})
 
     assert session.state == State.CONNECTED
-    assert calls == ["removed"]
+    assert calls == ["wlan0"]
 
 
 def test_start_enables_captive_dns_for_the_real_ap_ip(monkeypatch):

@@ -283,7 +283,7 @@ class ProvisioningSession:
 
         self._nm.stop_access_point()
         self._nm.disable_captive_dns()
-        self._nm.remove_single_client_limit()
+        self._nm.remove_single_client_limit(self.interface)
         success = self._nm.connect_to_network(self.interface, ssid, password)
 
         if success:

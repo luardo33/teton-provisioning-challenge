@@ -131,6 +131,29 @@ application-layer encryption on top of WPA2. Full design rationale is in
   SSH into the device's own Wi-Fi-connected address, since the run
   itself takes that address away twice. Watch it from the device's own
   local screen and keyboard instead.
+- Third real-hardware run found a genuine bug: after a factory reset and
+  a fresh `app.py` start, the phone associated with the new setup AP at
+  the Wi-Fi layer (confirmed in its own Wi-Fi settings) but never got an
+  IP address, so it had no route to the device at all, not even by
+  typing `https://10.42.0.1:8443` into Safari directly. The device's own
+  DNS hijack was confirmed working at the same time
+  (`dig @10.42.0.1 captive.apple.com` correctly returned `10.42.0.1`),
+  which narrowed it to DHCP rather than DNS. Root cause, confirmed by
+  reading `/var/lib/NetworkManager/dnsmasq-wlo1.leases` directly: that
+  lease database is keyed by interface, not by which AP connection
+  (name/SSID) is currently using it, and `stop_access_point()` never
+  cleared it. A lease from an earlier AP session that day was still on
+  disk and not yet expired, and with the setup AP's own
+  `dhcp-lease-max=1` limit, that one stale lease was enough to make the
+  new dnsmasq refuse every DHCP request on this run, phone included.
+  Fixed: `remove_single_client_limit()` now also deletes
+  `dnsmasq-<interface>.leases` for the AP's interface, so every fresh AP
+  session starts with an empty lease table, not just a reset
+  `dhcp-lease-max` conf file. Covered by `tests/test_network_manager.py`
+  (stale-lease-file clearing, interface-scoping, and failure-is-logged
+  cases) and `tests/test_session.py` (call site passes the session's
+  interface). Confirmed against the real lease-file line from this
+  finding: `1797168908 46:f2:5b:81:8d:4c 10.42.0.130 * 01:46:f2:5b:81:8d:4c`.
 
 ## Commands
 
