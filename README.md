@@ -64,11 +64,18 @@ would create a Wi-Fi access point and join a real network are swapped
 for log lines, because that needs an actual Wi-Fi radio.
 
 ```bash
+./scripts/setup.sh   # installs python3, pip, nodejs, npm, network-manager, requirements.txt
+./scripts/demo.sh
+```
+
+`scripts/setup.sh` is just the `apt`/`pip` commands below, run once so you
+do not have to retype them. It covers both this simulated demo and the
+real-hardware path further down, and it is safe to re-run.
+
+```bash
 sudo apt update
 sudo apt install -y python3 python3-pip nodejs npm
 pip install --break-system-packages -r requirements.txt
-
-./scripts/demo.sh
 ```
 
 This prints the full transcript to the terminal and also saves it to
@@ -108,6 +115,14 @@ same one a technician would scan with their phone.
   does binding port 80 for the captive-portal listener below).
 
 ### Setup
+
+```bash
+./scripts/setup.sh
+```
+
+Same script as the simulated demo above, it installs `network-manager`
+too, which the real hardware path needs and the simulated one does not.
+Equivalent to running by hand:
 
 ```bash
 sudo apt update
