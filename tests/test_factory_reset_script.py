@@ -52,6 +52,18 @@ def test_target_connection_name_matches_network_manager():
     assert network_manager.TARGET_CONNECTION_NAME in script
 
 
+def test_ap_connection_name_matches_network_manager():
+    """The script must also remove the setup-AP connection, not just the
+    target-network one, for the case where it is run after app.py was
+    killed before anyone ever submitted credentials (app.py has no
+    signal handler, so stop_access_point() never ran, see
+    network_manager.connect_to_network's docstring). A reset that misses
+    this leaves a stray AP broadcasting indefinitely."""
+    script = _read_script()
+    assert network_manager.AP_CONNECTION_NAME in script
+    assert script.count("nmcli connection delete") == 2
+
+
 def test_refuses_to_run_without_root_before_anything_destructive():
     """A non-root run would fail confusingly partway through (rm of a
     root-owned file, nmcli and systemctl needing privileges), rather
@@ -93,5 +105,8 @@ def test_logs_the_start_before_anything_destructive():
 def test_logs_completion_after_the_reset_steps():
     script = _read_script()
     completion_log_index = script.index('logger -t "$LOG_TAG" "Factory reset completed')
-    last_destructive = max(script.find('rm -f "$MARKER"'), script.find("nmcli connection delete"))
+    # rfind, not find: "nmcli connection delete" now appears twice (target
+    # network, then setup AP), and it is the later one that must precede
+    # the completion log.
+    last_destructive = max(script.find('rm -f "$MARKER"'), script.rfind("nmcli connection delete"))
     assert completion_log_index > last_destructive

@@ -240,13 +240,15 @@ sudo ./scripts/factory_reset.sh
 ```
 
 This removes the marker, deletes the saved facility-network connection
-profile, and restarts the service immediately rather than waiting for
-the next reboot. See `docs/ARCHITECTURE.md` section 6 for how this maps
-to a real physical reset button.
+profile and the setup-AP connection profile (in case a previous run was
+killed before anyone submitted credentials), and restarts the service
+immediately rather than waiting for the next reboot. See
+`docs/ARCHITECTURE.md` section 6 for how this maps to a real physical
+reset button. This script needs no `.deb`/systemd install to be useful,
+see "Returning the machine to how it was" below.
 
 **Uninstalling the service.** This install touches only three places on
-the system, so removing it is the reverse of the three `cp` steps above,
-nothing is left of it once this runs:
+the system, so removing it is the reverse of the three `cp` steps above:
 
 ```bash
 sudo systemctl disable --now teton-provisioning.service
@@ -255,6 +257,11 @@ sudo rm /etc/teton-provisioning.env
 sudo rm -rf /var/lib/teton-provisioning   # the provisioned marker, if one was written
 sudo systemctl daemon-reload
 ```
+
+This removes the package's own files, but not the NetworkManager
+connection profiles the running service created, run
+`sudo ./scripts/factory_reset.sh` as well (order does not matter) if you
+also want those gone, see "Returning the machine to how it was" below.
 
 The service is entirely optional either way: nothing else in this repo
 assumes it is installed, and `python3 app.py` (see above) always works
@@ -338,6 +345,74 @@ ip addr show <your-wifi-interface>
 
 The device should now show an IP address from the real network, and the
 temporary `teton-provisioning-ap` connection should be gone.
+
+## Returning the machine to how it was
+
+Applies only if you ran the real-hardware path above. The simulated
+demo (`demo.sh`) never touches real networking and leaves nothing
+behind beyond files inside this repo's own `evidence/` folder.
+
+Whether you ran `python3 app.py` directly or installed the `.deb`, the
+same command undoes the networking side of it:
+
+```bash
+sudo ./scripts/factory_reset.sh
+```
+
+This removes the provisioned marker, the facility-network connection
+profile, and the setup-AP connection profile, the last one covers a run
+that was killed (Ctrl+C, closed terminal) before anyone ever submitted
+credentials, since `app.py` has no signal handler to tear the AP down
+itself in that case. Safe to run even when some of those were never
+created, each step just reports nothing to remove.
+
+If you also installed the `.deb`, also run "Uninstalling the service"
+above, that one alone does not touch NetworkManager state. Order
+between the two does not matter, just run both.
+
+What neither of those undoes: the packages `setup.sh` installed
+(`nodejs`, `npm`, the pip packages in `requirements.txt`). These are
+standard and harmless to leave on a test machine, not worth separate
+uninstall instructions, but if you want them gone too:
+
+```bash
+sudo pip uninstall --break-system-packages -y -r requirements.txt
+sudo apt remove -y nodejs npm
+```
+
+`python3` and `network-manager` are left alone either way, both are
+normally already part of a standard Ubuntu install, not something this
+project added.
+
+## Evidence of a successful run
+
+A real end-to-end run on actual hardware, not the simulated demo above:
+a laptop running Ubuntu 26.04 LTS as the Teton Device, an iPhone as the
+configurator, joining a real home Wi-Fi network.
+
+`evidence/real-hardware-join-20261213-1057.log` is the device's own
+terminal output from that run. The relevant lines:
+
+```
+...PIN accepted, decrypting submitted credentials
+...Credentials received for target ssid=Bunkeren
+...POST /api/provision HTTP/1.1" 200
+...Joining target network on interface=wlo1
+...Connected to target network, ip=192.168.1.27
+...Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
+```
+
+That same log also shows a real nmcli timing failure on the first
+attempt (`Secrets were required, but not provided`, see
+`docs/ARCHITECTURE.md` and `CLAUDE.md`), and the device's own designed
+fallback recovering from it: the setup AP restarted automatically, the
+technician rejoined and resubmitted, and the second attempt succeeded.
+Left in rather than trimmed out, since it is a real example of the
+failure path working as designed, not just the happy path.
+
+The simulated-demo runs (`evidence/demo-run-*.log`) exercise the same
+protocol end to end, encryption included, with no real Wi-Fi hardware
+needed, see "Quick start" above.
 
 ## Running the tests
 
