@@ -60,6 +60,20 @@ def test_full_provisioning_flow_simulated():
     assert session.status()["ip"] is not None
 
 
+def test_correct_pin_logs_acceptance_before_decrypting(caplog):
+    """A clear positive confirmation, not just the absence of the
+    rejection warning, so a log read top to bottom shows PIN accepted,
+    then credentials received, then connected, as three distinct,
+    readable stages rather than one being implied by silence."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with caplog.at_level("INFO", logger="teton.session"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "hunter2"})
+
+    assert "PIN accepted" in caplog.text
+
+
 def test_receive_credentials_returns_before_the_network_switch_finishes():
     """Regression test for the frozen-page bug: this used to block inside
     the request handler for the whole network switch, which on real
@@ -156,7 +170,7 @@ def test_failed_join_restarts_the_ap_so_the_technician_can_retry(monkeypatch):
     _wait_for_state(session, {State.FAILED, State.CONNECTED})
 
     assert session.state == State.FAILED
-    assert "Bunkeren" in session.status()["error"]
+    assert session.status()["error"]  # some message is reported
     assert ap_restarts == [pairing.ap_ssid]
 
     result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
@@ -165,6 +179,24 @@ def test_failed_join_restarts_the_ap_so_the_technician_can_retry(monkeypatch):
     _wait_for_state(session, {State.CONNECTED, State.FAILED})
     assert session.state == State.CONNECTED
     assert session.status()["error"] is None
+
+
+def test_failed_join_error_never_names_the_real_ssid(monkeypatch):
+    """GET /api/status reports self._error with no PIN gating at all, so
+    anyone who can reach the device's setup AP can read it, whether or
+    not they themselves ever passed the PIN check. Naming the real
+    facility ssid in that message, as it used to, would hand out the
+    network name to someone who was never actually authorized to see
+    it. The message must stay generic about which field was wrong."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "wrongpass"})
+    _wait_for_state(session, {State.FAILED, State.CONNECTED})
+
+    assert session.state == State.FAILED
+    assert "HospitalWing-Main" not in session.status()["error"]
 
 
 def test_receive_credentials_rejected_while_an_attempt_is_already_in_flight():
@@ -177,6 +209,58 @@ def test_receive_credentials_rejected_while_an_attempt_is_already_in_flight():
 
     with pytest.raises(RuntimeError):
         _configurator_send(session, pairing.pubkey_b64, {"ssid": "x", "password": "y"})
+
+
+def test_start_limits_the_ap_to_a_single_client(monkeypatch):
+    """A physical-button confirmation (see docs/ARCHITECTURE.md) cannot
+    say which of several connected phones it is meant to approve, so the
+    AP must never allow more than one device to hold a lease at a time.
+    This has to happen before start_access_point(), same timing
+    constraint as prestage_captive_dns."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    calls = []
+    monkeypatch.setattr(session._nm, "limit_ap_to_single_client", lambda: calls.append("limit"))
+
+    session.start()
+
+    assert calls == ["limit"]
+
+
+def test_failed_join_reapplies_the_single_client_limit_around_the_retry(monkeypatch):
+    """The retry restarts the AP with a fresh nmcli connection, and the
+    hijack file we understood for the DNS fix applies here too: the
+    limit must be written again before that new AP comes up, not just
+    once at the very first start()."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    events = []
+    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
+    monkeypatch.setattr(session._nm, "limit_ap_to_single_client", lambda: events.append("limit"))
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
+    _wait_for_state(session, {State.FAILED})
+
+    assert session.state == State.FAILED
+    assert events == ["limit"]
+
+
+def test_successful_join_removes_the_single_client_limit(monkeypatch):
+    """Mirrors disable_captive_dns's own teardown: once this device has
+    joined the real network and given up its own AP for good, there is
+    no AP left for the limit to apply to, and no reason to leave a stale
+    file behind for the next session."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    calls = []
+    monkeypatch.setattr(session._nm, "remove_single_client_limit", lambda: calls.append("removed"))
+
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "rightpass"})
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert session.state == State.CONNECTED
+    assert calls == ["removed"]
 
 
 def test_start_enables_captive_dns_for_the_real_ap_ip(monkeypatch):

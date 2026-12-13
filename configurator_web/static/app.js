@@ -165,7 +165,7 @@ async function pollStatus() {
       return;
     }
     if (data.state === "failed") {
-      statusText.textContent = data.error || "Connection failed. Check the password and try again.";
+      statusText.textContent = data.error || "Connection failed. Check the network name, password, and PIN, then try again.";
       statusText.className = "error";
       // The device's setup AP is back up for another attempt, let the
       // technician resubmit without reloading the page.

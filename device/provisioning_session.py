@@ -143,6 +143,10 @@ class ProvisioningSession:
         # enable_captive_dns below does not need to restart anything in
         # the common case (see NetworkManager.prestage_captive_dns).
         self._nm.prestage_captive_dns()
+        # Also written before the AP exists, same reason: only one device
+        # may hold a lease on this AP at a time (see
+        # NetworkManager.limit_ap_to_single_client).
+        self._nm.limit_ap_to_single_client()
         self._nm.start_access_point(
             ApConfig(interface=self.interface, ssid=ap_ssid, passphrase=self._ap_password)
         )
@@ -235,6 +239,7 @@ class ProvisioningSession:
             self._error = "Incorrect PIN. Check the code shown on the device screen."
             logger.warning("Rejected a provisioning attempt with a wrong PIN")
             raise ValueError(self._error)
+        logger.info("PIN accepted, decrypting submitted credentials")
 
         peer_pub: X25519PublicKey = crypto.public_key_from_b64(configurator_pubkey_b64)
         self._session_key = crypto.derive_session_key(self._keypair.private_key, peer_pub)
@@ -278,6 +283,7 @@ class ProvisioningSession:
 
         self._nm.stop_access_point()
         self._nm.disable_captive_dns()
+        self._nm.remove_single_client_limit()
         success = self._nm.connect_to_network(self.interface, ssid, password)
 
         if success:
@@ -286,10 +292,23 @@ class ProvisioningSession:
             logger.info("Connected to target network, ip=%s", self._last_ip)
             self._mark_provisioned()
         else:
-            self._error = f"Could not join '{ssid}'. Check the password and try again."
-            logger.error(self._error)
+            # Deliberately generic: this message lands in self._error,
+            # which GET /api/status reports with no PIN gating at all
+            # (see receive_credentials's own docstring on why the PIN
+            # check happens before any network I/O, not after). Naming
+            # the real ssid here, as this message used to, would leak
+            # the facility's Wi-Fi network name to anyone who can reach
+            # that endpoint, whether or not they ever passed the PIN
+            # check themselves. The generic wording also avoids telling
+            # an attacker which specific field (ssid, password, or pin)
+            # was wrong, though the per-IP rate limit already makes
+            # brute-forcing any one of them impractical on its own; see
+            # docs/ARCHITECTURE.md's trust-model section.
+            self._error = "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
+            logger.error("Failed to join target ssid=%s", ssid)
             logger.info("Restarting setup AP %s so the technician can retry", self._ap_ssid)
             self._nm.prestage_captive_dns()
+            self._nm.limit_ap_to_single_client()
             self._nm.start_access_point(
                 ApConfig(interface=self.interface, ssid=self._ap_ssid, passphrase=self._ap_password)
             )

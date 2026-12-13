@@ -263,14 +263,17 @@ def test_api_status_reports_state_and_error_after_a_failed_join(client):
     session = app_module.session
     session.start()
     session.state = State.FAILED
-    session._error = "Could not join 'Bunkeren'. Check the password and try again."
+    session._error = "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
 
     resp = client.get("/api/status")
 
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["state"] == "failed"
-    assert body["error"] == "Could not join 'Bunkeren'. Check the password and try again."
+    assert (
+        body["error"]
+        == "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
+    )
 
 
 def test_api_status_has_no_error_while_still_waiting_for_credentials(client):

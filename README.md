@@ -136,10 +136,17 @@ sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<your-wifi-interface> python3 app.py
 ```
 
 The terminal prints a QR code and the same information as text: the
-temporary network name, its one-time password, the URL to open, and the
-fingerprint to check. On a headless device without a screen, this same
-text output is what a technician would read from a connected console or
-a printed label workflow.
+temporary network name, its one-time password, the URL to open, the
+fingerprint to check, and the one-time PIN. On a headless device
+without a screen, this same text output is what a technician would
+read from a connected console (serial, HDMI, or SSH). A printed label
+is **not** a substitute for this today: both the fingerprint and the
+PIN are generated fresh every session, so neither can be fixed on a
+label the way a device's serial number can. Making a label-only,
+console-free device work would need a design change, not just a
+workflow change; see `docs/ARCHITECTURE.md` section 6, item 6 for what
+that would actually take and why the fingerprint and the PIN need
+different fixes.
 
 ### Installing as a systemd service (optional, recommended for a real device)
 
@@ -331,9 +338,15 @@ ciphertext, wrong key, malformed request).
   `docs/ARCHITECTURE.md` section 3 for why trust comes from the
   fingerprint check instead). Proceed past the warning, then check the
   fingerprint shown on the page against the one printed on the device.
-- **"Could not join '...'"** after submitting: double-check the facility
-  Wi-Fi password; `nmcli`'s error is surfaced back to the configurator
-  page/CLI as-is.
+- **"Could not connect with the details provided"** after submitting:
+  double-check the facility Wi-Fi name, password, and PIN. The message
+  is deliberately generic and does not say which of the three was
+  wrong, since `GET /api/status` has no PIN gating of its own and
+  naming the real network there would hand it out to anyone who can
+  reach the device's setup AP, not just the technician who submitted
+  the form. The device's own terminal/log output (`journalctl -u
+  teton-provisioning.service -f`) has the specific `nmcli` failure
+  reason if you need to narrow it down.
 - **QR code joins Wi-Fi but no pop-up appears**: this is expected on some
   phones/OS versions, not a bug to chase; the captive-portal pop-up is
   best effort by design (see `docs/ARCHITECTURE.md`). Open a browser and
