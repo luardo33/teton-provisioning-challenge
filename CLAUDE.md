@@ -114,6 +114,23 @@ application-layer encryption on top of WPA2. Full design rationale is in
   for the observed symptom, not a proven fix; if it recurs on real
   hardware despite this, that is worth a closer look at NetworkManager's
   own logs at the moment of failure.
+- A second full real-hardware run confirmed the same join again
+  (`ssid=Bunkeren`, `ip=192.168.1.27`, provisioned marker present with
+  the new session's device ID), this time with no join failure. The
+  join itself was never seen in a live log, though: the terminal used
+  to watch `app.py` was an SSH session into the device's own IP on
+  `wlo1`, the same interface the test reconfigures twice (down to host
+  the setup AP, then down again to join the real network). One of
+  those switches silently broke the SSH connection partway through;
+  the SSH client did not report it until a later keystroke was sent,
+  by which point the whole run had already finished. Nothing was wrong
+  in the provisioning flow, the dropped session just stopped relaying
+  output. Confirmed after the fact with `ps aux` and
+  `cat /var/lib/teton-provisioning/provisioned` instead of the live
+  log. Lesson for testing, not a code fix: don't watch `app.py` over
+  SSH into the device's own Wi-Fi-connected address, since the run
+  itself takes that address away twice. Watch it from the device's own
+  local screen and keyboard instead.
 
 ## Commands
 
