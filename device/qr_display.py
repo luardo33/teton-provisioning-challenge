@@ -104,6 +104,33 @@ class PairingInfo:
         return wifi_join_qr_payload(self.ap_ssid, self.ap_password)
 
 
+def _center(text: str, width: int) -> str:
+    return text.center(width)
+
+
+def _indented(text: str, prefix: str = "   ") -> str:
+    """Indents every line of a multi-line block to match the numbered
+    steps' own indentation, so a box sits visually inside its step
+    instead of snapping back to the left margin."""
+    return "\n".join(f"{prefix}{line}" for line in text.split("\n"))
+
+
+def _box(lines: list[str]) -> str:
+    """Draws a bordered box around the given lines, sized to the longest
+    one, with every line centered inside it.
+
+    Used so a value that actually matters to the person standing at the
+    device (the setup network name and password, the verification key,
+    the PIN) visually stands apart from the surrounding paragraph of
+    instructions, instead of being just another word in a sentence,
+    which was hard to pick out at a glance for a non-technical reader.
+    """
+    width = max((len(line) for line in lines), default=0)
+    top = "+" + "-" * (width + 2) + "+"
+    body = "\n".join(f"| {line.center(width)} |" for line in lines)
+    return f"{top}\n{body}\n{top}"
+
+
 def render_qr_png(pairing_info: PairingInfo, out_path: str) -> None:
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M)
     qr.add_data(pairing_info.wifi_qr_payload())
@@ -122,23 +149,35 @@ def render_qr_terminal(pairing_info: PairingInfo) -> str:
     ascii_qr = buf.getvalue()
 
     banner_width = 40
+    wifi_box = _box(
+        [
+            f"NETWORK:  {pairing_info.ap_ssid}",
+            f"PASSWORD: {pairing_info.ap_password}",
+        ]
+    )
+    key_box = _box([f"KEY: {pairing_info.pubkey_fingerprint}"])
+    pin_box = _box([f"PIN: {pairing_info.pin}"])
+
     summary = (
         f"\n{'=' * banner_width}\n"
-        f"  Teton Device Setup\n"
+        f"{_center('Teton Device Setup', banner_width)}\n"
         f"{'=' * banner_width}\n\n"
         f"1. Scan the QR code below with your phone's camera and tap\n"
         f"   'Join Network' when it appears. Your phone should then show\n"
         f"   a 'Sign in to network' prompt that opens the setup page for\n"
         f"   you; tap it.\n"
-        f"   If nothing pops up within a few seconds, join Wi-Fi network\n"
-        f"   '{pairing_info.ap_ssid}' by hand (password: {pairing_info.ap_password})\n"
+        f"   If nothing pops up within a few seconds, join this Wi-Fi\n"
+        f"   network by hand instead:\n\n"
+        f"{_indented(wifi_box)}\n\n"
         f"   and open a browser to {pairing_info.server_url}\n"
         f"   A browser (not the pop-up page) will warn the connection is\n"
         f"   not private. This is expected (see step 2 below). Accept it.\n"
         f"   If the page stays blank after that, reload it once, some\n"
-        f"   browsers need a second try with a self-signed certificate.\n"
-        f"2. Confirm the key shown matches: {pairing_info.pubkey_fingerprint}\n"
-        f"3. When asked, enter this one-time setup PIN: {pairing_info.pin}\n"
+        f"   browsers need a second try with a self-signed certificate.\n\n"
+        f"2. Confirm this key matches what the setup page shows you:\n\n"
+        f"{_indented(key_box)}\n\n"
+        f"3. When asked, enter this one-time setup PIN:\n\n"
+        f"{_indented(pin_box)}\n\n"
         f"   (shown only here, never share it over a call or message, only\n"
         f"   someone standing at this device needs it)\n"
         f"4. Enter your facility's Wi-Fi name and password when asked.\n\n"

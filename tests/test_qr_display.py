@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
-from qr_display import PairingInfo, render_qr_terminal, wifi_join_qr_payload
+from qr_display import PairingInfo, _box, render_qr_terminal, wifi_join_qr_payload
 
 
 def _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t", pin="482917"):
@@ -59,3 +59,34 @@ def test_render_qr_terminal_shows_the_pin_for_the_technician_to_enter():
     pairing = _pairing(pin="913048")
     banner = render_qr_terminal(pairing)
     assert "913048" in banner
+
+
+def test_render_qr_terminal_separates_the_setup_network_name_and_password_into_a_box():
+    """These used to be buried mid-sentence ("join Wi-Fi network 'X' by
+    hand (password: Y)"), easy to miss for someone reading this screen
+    under pressure. They must now be pulled out onto their own clearly
+    labeled lines."""
+    pairing = _pairing(ap_ssid="Teton-Setup-ab12cd34", ap_password="xK7mPz2QnR4t")
+    banner = render_qr_terminal(pairing)
+    assert "NETWORK:  Teton-Setup-ab12cd34" in banner
+    assert "PASSWORD: xK7mPz2QnR4t" in banner
+
+
+def test_render_qr_terminal_separates_the_verification_key_into_a_box():
+    pairing = _pairing()
+    banner = render_qr_terminal(pairing)
+    assert "KEY: AB12-CD34-EF56-7890" in banner
+
+
+def test_render_qr_terminal_shows_the_pin_in_its_own_box():
+    pairing = _pairing(pin="482917")
+    banner = render_qr_terminal(pairing)
+    assert "PIN: 482917" in banner
+
+
+def test_box_sizes_itself_to_the_longest_line_and_centers_the_rest():
+    box = _box(["short", "a much longer line"])
+    lines = box.split("\n")
+    assert len(lines) == 4  # top border, 2 content lines, bottom border
+    assert lines[0] == lines[-1]  # matching top/bottom border
+    assert all(len(line) == len(lines[0]) for line in lines)  # all rows the same width
