@@ -235,7 +235,7 @@ class ProvisioningSession:
 
         self._error = None
 
-        if pin != self._pin:
+        if pin.strip() != self._pin:
             self._error = "Incorrect PIN. Check the code shown on the device screen."
             logger.warning("Rejected a provisioning attempt with a wrong PIN")
             raise ValueError(self._error)
@@ -254,8 +254,23 @@ class ProvisioningSession:
             logger.warning("Decryption failed: %s", exc)
             raise
 
-        ssid = payload["ssid"]
-        password = payload["password"]
+        # Trimmed here, not just in the configurator's own UI: this is the
+        # one place every submission path (the real web app, a future
+        # alternate client, a hand-built request while testing) actually
+        # goes through, so it is the only place this check can be trusted
+        # to run. A trailing space typed or auto-inserted into the SSID or
+        # password field would otherwise reach nmcli unmodified and fail
+        # there with a confusing network-level error instead of this
+        # clear one. Password is trimmed too: a stray edge space is a far
+        # more likely cause of a join failure than a real WPA-PSK
+        # passphrase that intentionally starts or ends with one.
+        ssid = payload["ssid"].strip()
+        password = payload["password"].strip()
+        if not ssid or not password:
+            self.state = State.FAILED
+            self._error = "Network name and password can't be empty."
+            logger.warning("Rejected a provisioning attempt with an empty ssid or password")
+            raise ValueError(self._error)
         logger.info("Credentials received for target ssid=%s", ssid)
 
         self.state = State.CONNECTING

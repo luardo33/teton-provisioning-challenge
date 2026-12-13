@@ -113,6 +113,72 @@ def test_garbled_envelope_moves_session_to_failed():
     assert session.state == State.FAILED
 
 
+def test_receive_credentials_rejects_an_ssid_that_is_only_whitespace():
+    """The configurator form's "required" attribute only blocks a fully
+    empty field, not one holding nothing but spaces, so this is the one
+    place every submission path actually goes through and can be
+    trusted to catch it."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with pytest.raises(ValueError, match="can't be empty"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "   ", "password": "hunter2"})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_rejects_a_password_that_is_only_whitespace():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with pytest.raises(ValueError, match="can't be empty"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "   "})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_trims_whitespace_before_joining(monkeypatch):
+    """A leading or trailing space typed, or auto-inserted by a phone
+    keyboard, into the SSID or password field must never reach nmcli as
+    part of the value: network_manager.py's own _wait_for_ssid does an
+    exact-match scan and would otherwise fail outright on a padded
+    SSID, with a confusing network-level error instead of this being
+    caught before the join is even attempted."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+    seen = {}
+
+    def record_and_succeed(interface, ssid, password, **kwargs):
+        seen["ssid"] = ssid
+        seen["password"] = password
+        return True
+
+    monkeypatch.setattr(session._nm, "connect_to_network", record_and_succeed)
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "  Bunkeren  ", "password": " hunter2 "})
+    _wait_for_state(session, {State.CONNECTED, State.FAILED})
+
+    assert seen == {"ssid": "Bunkeren", "password": "hunter2"}
+
+
+def test_receive_credentials_trims_the_submitted_pin():
+    """A stray leading or trailing space on the submitted PIN, easy to
+    pick up via copy-paste, must not be treated as a wrong PIN."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    configurator = crypto.KeyPair.generate()
+    session_key = crypto.derive_session_key(
+        configurator.private_key, crypto.public_key_from_b64(pairing.pubkey_b64)
+    )
+    envelope = crypto.encrypt_payload(
+        session_key,
+        {"ssid": "Bunkeren", "password": "hunter2"},
+        associated_data=session.device_id.encode(),
+    )
+    padded_pin = f"  {session.pin_for_testing()}  "
+
+    result = session.receive_credentials(configurator.public_bytes_b64(), envelope, padded_pin)
+    assert result == {"status": "connecting"}
+
+
 def test_credentials_encrypted_for_a_different_device_id_are_rejected():
     """The envelope is now bound to device_id as AES-GCM associated data.
     An envelope built for some other device_id must fail to decrypt here,

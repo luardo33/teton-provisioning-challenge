@@ -187,9 +187,25 @@ form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   submitBtn.disabled = true;
 
-  const ssid = document.getElementById("ssid").value;
-  const password = document.getElementById("password").value;
-  const pin = document.getElementById("pin").value;
+  // Trimmed here so a trailing space (easy to add by accident on a phone
+  // keyboard, and invisible once typed) does not silently become part of
+  // the SSID or password. The "required" attributes on these fields only
+  // block a fully empty value, not one that is just whitespace, so a
+  // field holding nothing but spaces would otherwise pass that check and
+  // reach the device as an empty string after this trim. The device
+  // rejects that too (see provisioning_session.py), this check is just
+  // the faster, same-device version of that same rule.
+  const ssid = document.getElementById("ssid").value.trim();
+  const password = document.getElementById("password").value.trim();
+  const pin = document.getElementById("pin").value.trim();
+
+  if (!ssid || !password) {
+    statusSection.classList.remove("hidden");
+    statusText.textContent = "Network name and password can't be empty.";
+    statusText.className = "error";
+    submitBtn.disabled = false;
+    return;
+  }
 
   const sharedSecret = nacl.scalarMult(configuratorPrivateKey, devicePublicKeyBytes);
   const aesKey = await deriveSessionKey(sharedSecret);
