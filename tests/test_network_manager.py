@@ -259,6 +259,52 @@ def test_start_access_point_does_not_log_an_error_on_the_first_ever_run(caplog):
     assert not any(r.levelname == "ERROR" for r in caplog.records)
 
 
+# -- start_access_point must not require the interface to already be idle --
+#
+# nmcli device wifi hotspot documents disconnecting an already-connected
+# interface itself, but this was observed on real hardware to fail with
+# "IP configuration could not be reserved (no available address, timeout,
+# etc.)" when the interface was still actively holding a lease. A test
+# laptop doubling as the device, with its own normal Wi-Fi connection up
+# for SSH/internet, hits this; so would a device recovering from an
+# earlier run that never cleanly tore down. Disconnecting explicitly
+# first, before ever touching the AP connection profile, puts either
+# case into the same clean state a freshly-flashed device would already
+# be in.
+
+
+def test_start_access_point_disconnects_the_interface_before_anything_else():
+    nm = NetworkManager(simulate=False)
+    calls = []
+    with patch(
+        "network_manager.subprocess.run",
+        side_effect=lambda args, **kw: calls.append(list(args)) or _completed(),
+    ):
+        nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
+
+    assert calls[0] == ["nmcli", "device", "disconnect", "wlo1"]
+
+
+def test_start_access_point_still_starts_if_the_interface_was_already_idle(caplog):
+    """The common production case: a freshly-flashed device was never
+    connected to anything, so nmcli's disconnect call fails with "not
+    active". That must not block the AP from starting, and must not log
+    as an error, the same best_effort contract as the stale-profile
+    cleanup below it."""
+    nm = NetworkManager(simulate=False)
+
+    def fake_run(args, **kwargs):
+        if args[:2] == ["device", "disconnect"]:
+            return _completed(returncode=1, stderr="Error: Device 'wlo1' is not active.")
+        return _completed(returncode=0)
+
+    with patch("network_manager.subprocess.run", side_effect=fake_run):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
+
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
+
+
 def test_redact_for_log_only_touches_the_value_after_password():
     from network_manager import _redact_for_log
 

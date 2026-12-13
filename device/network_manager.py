@@ -165,6 +165,20 @@ class NetworkManager:
             config.ssid,
             config.interface,
         )
+        # Release the interface from whatever it is currently connected
+        # to. "nmcli device wifi hotspot" documents doing this handoff
+        # itself, but on real hardware it has been observed to fail with
+        # "IP configuration could not be reserved" when the interface
+        # was still actively holding a lease from a prior connection.
+        # Disconnecting first removes that race entirely. A
+        # freshly-flashed production device is never connected to
+        # anything yet, so this is a no-op there (nmcli reports "not
+        # active", caught by best_effort below); it matters for a
+        # general-purpose laptop doubling as the test device, or a
+        # device recovering from an earlier interrupted run, putting
+        # either into the same clean starting state a real device would
+        # have, without needing a separate manual reset step first.
+        self._run(["device", "disconnect", config.interface], best_effort=True)
         # Remove any stale profile with the same name first (idempotency).
         # Expected to fail with "unknown connection" whenever there is
         # nothing stale to remove, which is the common case.

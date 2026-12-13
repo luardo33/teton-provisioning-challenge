@@ -22,9 +22,11 @@ application-layer encryption on top of WPA2. Full design rationale is in
   `nmcli connection show --active`. That run surfaced several real bugs
   (hardcoded `192.168.4.1` vs NetworkManager's actual hotspot IP, a
   stale nmcli scan cache right after leaving AP mode, the configurator
-  page freezing after a successful join), all fixed and covered by
-  tests. See `docs/ARCHITECTURE.md` and the project notes doc for
-  detail.
+  page freezing after a successful join, `start_access_point()` failing
+  with "IP configuration could not be reserved" when the interface was
+  already holding a lease from an unrelated connection), all fixed and
+  covered by tests. See `docs/ARCHITECTURE.md` and the project notes doc
+  for detail.
 - Captive portal (QR auto-joins the AP, device answers OS connectivity
   probes to pop up the setup page automatically): tested on a real
   Ubuntu 26.04 LTS laptop and an iPhone, which surfaced a real bug: the
