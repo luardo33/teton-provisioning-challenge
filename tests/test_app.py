@@ -95,6 +95,17 @@ def test_start_captive_portal_swallows_a_bind_failure(monkeypatch, caplog):
     def _fail(*args, **kwargs):
         raise OSError("Permission denied")
 
+    # CAPTIVE_PORT is read from TETON_CAPTIVE_PORT once at import time, so
+    # whatever value happened to be in the shell that started pytest is
+    # otherwise still in effect here. scripts/demo.sh exports
+    # TETON_CAPTIVE_PORT=0 for its own earlier app.py runs and then runs
+    # pytest in that same shell, which made this test silently take the
+    # "disabled" branch below instead of the bind-failure branch it is
+    # meant to test: make_server was never called, result was still None
+    # by coincidence, and only the caplog assertion caught the mismatch.
+    # Pin it explicitly so this test exercises the same path regardless of
+    # the invoking shell's environment.
+    monkeypatch.setattr(app_module, "CAPTIVE_PORT", 80)
     monkeypatch.setattr(app_module, "make_server", _fail)
     fresh_session = ProvisioningSession(interface="wlan0", simulate=True)
     pairing = fresh_session.start()

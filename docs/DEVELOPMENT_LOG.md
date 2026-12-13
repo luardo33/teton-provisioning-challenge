@@ -316,3 +316,49 @@ already had the equivalent check for `build_deb.sh`, it just could not
 catch this bug until run against a filesystem that actually enforces
 the executable bit, which the development sandbox this project was
 built in does not.
+
+## `demo.sh`'s own pytest run: a test that silently depended on the shell it was run from
+
+After the fixes above, `demo.sh` ran end to end on real hardware, but
+its own final `pytest` run failed one test it had never failed before:
+`test_start_captive_portal_swallows_a_bind_failure`, on
+`assert "Could not start captive-portal HTTP listener" in caplog.text`,
+with `caplog.text` empty. `assert result is None`, the test's other
+assertion, still passed, which is what made this one confusing: the
+function returned the right value for the wrong reason.
+
+Running `python3 -m pytest tests/` directly, outside `demo.sh`, always
+passed, in isolation and as part of the full suite, on both Python
+3.13 and the 3.14 the real hardware runs. Only running it from inside
+`demo.sh` failed, and not reliably described as "intermittent": it
+failed every time it was invoked through `demo.sh`, and passed every
+time it was invoked directly.
+
+Root cause: `device/app.py` reads `TETON_CAPTIVE_PORT` once at import
+time into a module-level `CAPTIVE_PORT`, where `0` has a specific
+meaning, disable the captive-portal listener outright (there is a
+separate test,
+`test_start_captive_portal_is_a_no_op_when_disabled_via_env`, for
+exactly that path). `demo.sh` exports `TETON_CAPTIVE_PORT=0` for its
+own earlier `app.py` runs, since it cannot bind the privileged port 80,
+and then runs `python3 -m pytest tests/ -v` later in that same shell.
+The exported variable is still in effect for pytest, so
+`device/app.py` imports with the listener disabled for the whole test
+run. `_start_captive_portal` then took the "disabled" branch instead of
+the "bind failed" branch the failing test meant to exercise: it never
+called the test's monkeypatched `make_server` at all, logged an `INFO`
+line instead of the `WARNING` the test checks for, and returned `None`
+anyway, coincidentally satisfying the test's first assertion while
+failing its second. Confirmed by reproducing the exact failure locally
+with `TETON_CAPTIVE_PORT=0 python3 -m pytest
+tests/test_app.py::test_start_captive_portal_swallows_a_bind_failure`.
+
+This was a test isolation bug, not a bug in `_start_captive_portal`
+itself, which behaved correctly for the `CAPTIVE_PORT` it was actually
+given. Fixed by pinning `CAPTIVE_PORT` explicitly in the test with
+`monkeypatch.setattr(app_module, "CAPTIVE_PORT", 80)`, the same way the
+disabled-path test already pins it to `0`, so the test no longer
+depends on whatever the invoking shell happens to export. Re-verified
+by reproducing the failing condition directly
+(`TETON_CAPTIVE_PORT=0 python3 -m pytest tests/`, 178 passed) rather
+than only confirming it some other way.
