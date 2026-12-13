@@ -61,3 +61,13 @@ def test_exits_on_first_failure():
     # install against missing system packages.
     script = _read_script()
     assert "set -euo pipefail" in script
+
+
+def test_refuses_to_run_on_a_machine_without_apt_before_anything_else():
+    # Without this, a non-Ubuntu/Debian machine would fail confusingly
+    # partway through, on whichever apt command happens to come first,
+    # rather than with a clear message up front.
+    script = _read_script()
+    guard_index = script.index("command -v apt")
+    first_apt_call = script.index("sudo apt update")
+    assert guard_index < first_apt_call

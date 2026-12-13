@@ -70,7 +70,8 @@ for log lines, because that needs an actual Wi-Fi radio.
 
 `scripts/setup.sh` is just the `apt`/`pip` commands below, run once so you
 do not have to retype them. It covers both this simulated demo and the
-real-hardware path further down, and it is safe to re-run.
+real-hardware path further down, and it is safe to re-run. Ubuntu/Debian
+only, it calls `apt` directly, same as the rest of this repo.
 
 ```bash
 sudo apt update

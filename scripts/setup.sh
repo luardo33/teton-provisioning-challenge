@@ -7,6 +7,10 @@
 # hand. Safe to re-run: apt and pip both skip what is already
 # installed or satisfied.
 #
+# Ubuntu/Debian only: this calls apt directly, matching the rest of the
+# repo (NetworkManager via nmcli, the systemd unit, the .deb package).
+# There is no other supported target OS.
+#
 # This only installs dependencies. It does not run anything: see
 # README.md for "./scripts/demo.sh" (simulated) or "python3 app.py"
 # (real hardware).
@@ -14,6 +18,12 @@
 # Usage: ./scripts/setup.sh
 
 set -euo pipefail
+
+if ! command -v apt >/dev/null 2>&1; then
+    echo "error: apt not found. This script, and this repo's device/ code," >&2
+    echo "targets Ubuntu/Debian only (see scripts/setup.sh's own header)." >&2
+    exit 1
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
