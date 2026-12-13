@@ -154,6 +154,12 @@ application-layer encryption on top of WPA2. Full design rationale is in
   cases) and `tests/test_session.py` (call site passes the session's
   interface). Confirmed against the real lease-file line from this
   finding: `1797168908 46:f2:5b:81:8d:4c 10.42.0.130 * 01:46:f2:5b:81:8d:4c`.
+  Verified fixed on the same real hardware immediately after: a fresh
+  run joined `ssid=Bunkeren` and reached `ip=192.168.1.27` again, this
+  time with the phone's automatic captive-portal pop-up firing, the
+  join fully visible in a live local log (not lost to a dropped SSH
+  session this time), and "Cleared stale DHCP lease database for wlo1"
+  logged during teardown exactly as designed.
 
 ## Commands
 
