@@ -245,3 +245,42 @@ def test_api_debug_pin_is_unavailable_outside_simulate_mode(client, monkeypatch)
     monkeypatch.setattr(app_module, "SIMULATE", False)
     resp = client.get("/api/debug/pin")
     assert resp.status_code == 404
+
+
+# -- /api/status: the contract app.js's init() relies on to show a prior
+# failure on a freshly (re)loaded captive-portal page -----------------------
+#
+# A failed join restarts the device's own AP so the technician can retry,
+# which drops the phone's Wi-Fi connection for a few seconds. Reconnecting
+# to the same SSID after a full drop commonly reopens the captive portal as
+# a brand new page load rather than resuming the one that was polling when
+# the AP went down, especially on iOS. app.js's init() now checks this
+# endpoint on every load specifically to catch that case; this is the
+# server-side contract that fix depends on.
+
+
+def test_api_status_reports_state_and_error_after_a_failed_join(client):
+    session = app_module.session
+    session.start()
+    session.state = State.FAILED
+    session._error = "Could not join 'Bunkeren'. Check the password and try again."
+
+    resp = client.get("/api/status")
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["state"] == "failed"
+    assert body["error"] == "Could not join 'Bunkeren'. Check the password and try again."
+
+
+def test_api_status_has_no_error_while_still_waiting_for_credentials(client):
+    """The new init() check must stay silent on the ordinary first page
+    load, not just on a retry: no error present means nothing shown."""
+    session = app_module.session
+    session.start()
+
+    resp = client.get("/api/status")
+
+    body = resp.get_json()
+    assert body["state"] == "waiting_for_credentials"
+    assert body["error"] is None

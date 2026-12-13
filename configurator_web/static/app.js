@@ -119,6 +119,22 @@ async function init() {
 
   configuratorPrivateKey = crypto.getRandomValues(new Uint8Array(32));
   configuratorPublicKeyBytes = nacl.scalarMult.base(configuratorPrivateKey);
+
+  // A failed join tears the AP down and brings it back up for a retry
+  // (see provisioning_session.py's _connect_in_background), which drops
+  // the phone's Wi-Fi connection for a few seconds. Reconnecting to the
+  // same SSID after a full drop commonly reopens the captive portal as
+  // a brand new page load rather than resuming the one that was running
+  // pollStatus() when the AP went down, especially on iOS. Without this
+  // check, that fresh page shows only the blank form again, with no
+  // indication the previous attempt failed.
+  const statusRes = await fetch("/api/status");
+  const status = await statusRes.json();
+  if (status.state === "failed" && status.error) {
+    statusSection.classList.remove("hidden");
+    statusText.textContent = status.error;
+    statusText.className = "error";
+  }
 }
 
 async function pollStatus() {
