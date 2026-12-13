@@ -261,3 +261,25 @@ of how it looks:
 - No fleet-level audit/reporting (status callback to Smith). Scaling
   notes are in `docs/ARCHITECTURE.md` section 6; don't build this
   speculatively until it's actually needed.
+- `device/app.py` never exits on its own after a successful join; it
+  keeps serving forever until something (a technician, systemd on
+  reboot) stops it. This is backwards from the one-shot design the
+  systemd unit already implies: `Restart=on-failure` (not `always`)
+  means a clean process exit after success would leave the service
+  stopped, exactly what ConditionPathExists already intends for the
+  next boot, but the code never takes that exit. Implementing it
+  needs: (1) not racing the configurator's last `/api/status` poll,
+  the same class of problem `_connect_in_background` already exists
+  to solve for the "connecting" response; (2) a clean way to stop
+  both HTTP listeners (the main HTTPS app and the plain-HTTP
+  captive-portal thread), which is not trivial with the stock
+  Werkzeug dev server. Paired with the gap below, since switching to
+  a real WSGI server would make graceful shutdown a solved problem
+  instead of something to hand-roll. Not implemented yet, found and
+  discussed but intentionally deferred past the configuration guide.
+- Werkzeug's own dev server is still what runs in production here
+  (`WARNING: This is a development server...` is visible in every
+  real-hardware log in this file). Fine for one technician at a time,
+  which is the only case this project targets, but swap for
+  `waitress` or `gunicorn` before this ever needs to serve more than
+  one session at once.
