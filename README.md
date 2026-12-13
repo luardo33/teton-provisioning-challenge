@@ -348,3 +348,10 @@ ciphertext, wrong key, malformed request).
   could leak it, so there is no way to recover it except reading it off
   the device again; if you have lost track of it, restart the
   provisioning session to get a fresh one printed.
+- **"Too many attempts from this address. Wait a few minutes and try
+  again."**: `/api/provision` rate-limits by source IP
+  (`TETON_PROVISION_RATE_LIMIT_MAX`, default 5 attempts per
+  `TETON_PROVISION_RATE_LIMIT_WINDOW_S`, default 300 seconds). This is
+  expected after a handful of mistyped PINs or passwords while testing,
+  not a bug; wait for the window to pass, or restart the device's
+  service to reset it.
