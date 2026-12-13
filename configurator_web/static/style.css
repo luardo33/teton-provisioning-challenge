@@ -115,6 +115,11 @@ form input {
   margin: 6px 0 0;
 }
 
+.required-mark {
+  color: var(--danger);
+  font-weight: 700;
+}
+
 button {
   margin-top: 20px;
   width: 100%;

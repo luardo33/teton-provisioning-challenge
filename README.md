@@ -341,6 +341,12 @@ These do not need any Wi-Fi hardware; they exercise the crypto and the
 session state machine directly, including failure paths (tampered
 ciphertext, wrong key, malformed request).
 
+One test (`tests/test_form_validation_js.py`) shells out to a small,
+framework-free Node script to check the configurator page's client-side
+form validation (`configurator_web/static/form_validation.js`). Node is
+not otherwise a dependency of this project; if it is not installed,
+that one test is skipped rather than failing the rest of the suite.
+
 ## Troubleshooting
 
 - **"nmcli: command not found"**: install `network-manager`

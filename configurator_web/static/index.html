@@ -37,17 +37,18 @@
 
     <section id="step-form">
       <p class="label">Facility Wi-Fi</p>
+      <p class="hint">Fields marked <span class="required-mark" aria-hidden="true">*</span> are required.</p>
       <form id="wifi-form">
-        <label for="ssid">Network name (SSID)</label>
+        <label for="ssid">Network name (SSID) <span class="required-mark" aria-hidden="true">*</span></label>
         <input type="text" id="ssid" name="ssid" autocomplete="off" required />
 
-        <label for="password">Password</label>
+        <label for="password">Password <span class="required-mark" aria-hidden="true">*</span></label>
         <div class="password-field">
           <input type="password" id="password" name="password" autocomplete="off" required />
           <button type="button" id="toggle-password" class="toggle-password-btn" aria-label="Show password">Show</button>
         </div>
 
-        <label for="pin">Setup PIN</label>
+        <label for="pin">Setup PIN <span class="required-mark" aria-hidden="true">*</span></label>
         <input
           type="text"
           id="pin"
@@ -69,6 +70,7 @@
   </main>
 
   <script src="vendor/nacl-fast.min.js"></script>
+  <script src="form_validation.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

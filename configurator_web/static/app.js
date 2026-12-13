@@ -92,12 +92,30 @@ const submitBtn = document.getElementById("submit-btn");
 const form = document.getElementById("wifi-form");
 const statusSection = document.getElementById("step-status");
 const statusText = document.getElementById("status-text");
+const ssidInput = document.getElementById("ssid");
 const passwordInput = document.getElementById("password");
+const pinInput = document.getElementById("pin");
 const togglePasswordBtn = document.getElementById("toggle-password");
 
-confirmCheckbox.addEventListener("change", () => {
-  submitBtn.disabled = !confirmCheckbox.checked;
-});
+// canSubmit() itself lives in form_validation.js (loaded before this
+// file, see index.html), kept dependency-free there so it can be unit
+// tested directly under plain Node (tests/test_form_validation.js).
+// This file has document/fetch calls at its own top level, so it can
+// never be require()'d by a Node test itself, that split is why the
+// function isn't just defined here.
+function updateSubmitEnabled() {
+  submitBtn.disabled = !canSubmit(
+    confirmCheckbox.checked,
+    ssidInput.value,
+    passwordInput.value,
+    pinInput.value
+  );
+}
+
+confirmCheckbox.addEventListener("change", updateSubmitEnabled);
+ssidInput.addEventListener("input", updateSubmitEnabled);
+passwordInput.addEventListener("input", updateSubmitEnabled);
+pinInput.addEventListener("input", updateSubmitEnabled);
 
 // Lets the technician see the Wi-Fi password they are typing, the same way
 // most Wi-Fi join dialogs do, so a typo (the actual cause of more than one
