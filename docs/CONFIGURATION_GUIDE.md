@@ -136,7 +136,9 @@ sudo ./scripts/factory_reset.sh
 ![Factory reset running, and the device's Wi-Fi indicator reverting off the facility network](images/09-factory-reset.jpg)
 
 This clears the provisioned marker and deletes the saved facility-network
-connection profile. If the device is installed as the
+connection profile, plus the temporary setup-AP connection if one was
+left over from a run that was stopped before anyone submitted
+credentials. If the device is installed as the
 `teton-provisioning.service` systemd unit, the script also restarts
 that service so setup mode begins immediately rather than waiting for
 the next boot; running `device/app.py` directly, as in this guide,

@@ -59,7 +59,9 @@ docs/CONFIGURATION_GUIDE.md
                       anyone who would rather not clone the repo at all
                       (regenerate it with scripts/build_docs_pdf.py
                       after editing the guide).
-evidence/             Saved transcripts from real runs of demo.sh.
+evidence/             Saved transcripts from demo.sh runs, plus the
+                      real-hardware session log referenced in "Evidence
+                      of a successful run" below.
 ```
 
 ## Quick start: simulated demo (no Wi-Fi hardware needed)

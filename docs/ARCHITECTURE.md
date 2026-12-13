@@ -317,13 +317,15 @@ default). Concretely, this means:
   paths (tampered ciphertext, wrong key, garbled request).
 - Simulated: actually radiating a Wi-Fi access point and actually
   joining the hospital network, because this sandbox has no Wi-Fi radio.
-- Also real, unmocked, but not yet observed end to end on a phone: the
-  captive-portal DNS hijack and HTTP probe responses (see section 3's
-  captive-portal subsection) have been verified by hand against the
-  running server (curl, a headless-browser screenshot of the landing
-  page); the actual "sign in to network" pop-up on a real phone has not,
-  since that is a real-hardware/real-phone step this sandbox cannot
-  exercise, same category as the two `nmcli` operations above.
+- Also real, unmocked, and since confirmed on real hardware, not just in
+  this sandbox: the captive-portal DNS hijack and HTTP probe responses
+  (see section 3's captive-portal subsection). `dig` against the setup
+  AP's own dnsmasq, on a real Ubuntu 26.04 LTS laptop, now resolves
+  correctly, and port 80 was confirmed bound on that same hardware.
+  What is still not confirmed, on any real phone tested so far, is the
+  automatic "sign in to network" pop-up itself; section 3 explains why
+  that is a separate claim from the DNS/HTTP-level fix, and why the
+  manual fallback was kept rather than removed.
 
 On real Ubuntu hardware with `TETON_SIMULATE=0`, the exact same code path
 runs, calling real `nmcli` commands. See `README.md` for the hardware

@@ -230,6 +230,19 @@ application-layer encryption on top of WPA2. Full design rationale is in
   `app.py` through Flask's test client; confirmed it actually fails
   (404) against the pre-fix script before confirming it passes after.
 
+- `scripts/factory_reset.sh` had a real gap, found while answering "does
+  the environment get put back the way it was": it removed the
+  provisioned marker and the facility-network connection, but never the
+  setup-AP connection (`teton-provisioning-ap`). Since `app.py` has no
+  signal handler, killing it before anyone submits credentials leaves
+  that AP running indefinitely; a reset run afterward did not clean it
+  up either. The documented `.deb` "uninstall" steps had the same gap,
+  they never touched any NetworkManager connection profile at all.
+  Fixed: `factory_reset.sh` now also deletes `teton-provisioning-ap`,
+  and `README.md` has a "Returning the machine to how it was" section
+  that points reviewers at it regardless of which install path they
+  used. Covered by `tests/test_factory_reset_script.py`.
+
 ## Commands
 
 ```bash
