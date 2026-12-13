@@ -61,6 +61,16 @@ def test_render_qr_terminal_shows_the_pin_for_the_technician_to_enter():
     assert "913048" in banner
 
 
+def test_render_qr_terminal_names_the_phones_own_browser_app_for_the_fallback():
+    """Regression test: an earlier version just said 'open a browser',
+    which is vague for a non-technical reader who may not know their
+    phone has one, or which one. The fallback must name the actual app
+    by platform, not just the generic word 'browser'."""
+    banner = render_qr_terminal(_pairing())
+    assert "Safari on iPhone" in banner
+    assert "Chrome on Android" in banner
+
+
 def test_render_qr_terminal_separates_the_setup_network_name_and_password_into_a_box():
     """These used to be buried mid-sentence ("join Wi-Fi network 'X' by
     hand (password: Y)"), easy to miss for someone reading this screen

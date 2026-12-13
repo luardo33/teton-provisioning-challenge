@@ -93,6 +93,15 @@ def test_unmatched_path_is_logged_at_debug_not_info(caplog):
     assert any("some/random/probe/path" in r.message for r in debug_records)
 
 
+def test_landing_page_names_the_phones_own_browser_app_for_the_fallback_link():
+    """Regression test: an earlier version just said 'open a browser by
+    hand', which is vague for a non-technical reader. Must name the
+    actual app by platform."""
+    body = _client().get("/").get_data(as_text=True)
+    assert "Safari" in body
+    assert "Chrome" in body
+
+
 def test_landing_page_never_contains_the_setup_ap_password():
     """The whole reason this server is plain HTTP, not HTTPS, is that it
     must never carry anything sensitive. The setup AP password itself is

@@ -82,7 +82,8 @@ def _render_landing_page(pairing: qr_display.PairingInfo, secure_url: str) -> st
     <a class="button" href="{escape(secure_url)}">Continue to secure setup</a>
     <p>Before entering any Wi-Fi password there, confirm this code matches the device's own screen:</p>
     <div class="fp">{escape(pairing.pubkey_fingerprint)}</div>
-    <p>If the link does not open, open a browser by hand and go to {escape(secure_url)}</p>
+    <p>If the link does not open, open Safari (iPhone) or Chrome (Android)
+    by hand and go to {escape(secure_url)}</p>
   </div>
 </body>
 </html>
