@@ -160,6 +160,33 @@ application-layer encryption on top of WPA2. Full design rationale is in
   join fully visible in a live local log (not lost to a dropped SSH
   session this time), and "Cleared stale DHCP lease database for wlo1"
   logged during teardown exactly as designed.
+- The `nmcli ... Secrets were required, but not provided` failure
+  (first seen and mitigated with a bounded retry, above) recurred on a
+  fourth real-hardware run, this time exhausting that retry: both the
+  first attempt and the one retry failed with the exact same message,
+  so the technician had to resubmit from a fresh setup-AP session for
+  the join to succeed, which it then did on the first try. Root cause
+  still not proven (nothing here runs under real `nmcli` in CI), but
+  this recurrence ruled out the SSID itself as a factor (`_wait_for_ssid`
+  already does an exact-match scan before any join attempt, and that
+  had already succeeded both times), narrowing it to the secret
+  specifically. Two changes attempted on top of the existing retry,
+  both aimed at the same suspected window between writing the keyfile
+  and nmcli's own view of it catching up:
+  - `_write_target_connection_profile` now writes `psk-flags=0`
+    explicitly, instead of leaving NetworkManager to infer the secret's
+    storage flag when it parses the file.
+  - `connect_to_network()` now runs `nmcli connection load <path>`,
+    targeted at the exact file just written, instead of
+    `nmcli connection reload`, which rescans every system connection NM
+    knows about.
+  Covered by `tests/test_network_manager.py` (`psk-flags=0` present in
+  the written profile, `connection load <path>` called with the exact
+  file path, no more blanket `connection reload`). The bounded retry
+  stays in place either way, as a safety net. This has not yet been
+  re-tested on real hardware against the actual race; it is a
+  reasoned attempt based on how NetworkManager's keyfile plugin and
+  secret flags work, not a confirmed fix.
 
 ## Commands
 

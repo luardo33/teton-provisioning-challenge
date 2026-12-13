@@ -71,7 +71,7 @@ def test_connect_to_network_waits_for_the_scan_before_joining(tmp_path, monkeypa
         _completed(),  # connection delete (stale profile cleanup)
         _completed(),  # rescan, inside _wait_for_ssid
         _completed(stdout="Bunkeren\n"),  # wifi list, found immediately
-        _completed(),  # connection reload
+        _completed(),  # connection load <path>
         _completed(stdout="secret\n"),  # secret-loaded check, sees it immediately
         _completed(returncode=0),  # connection up
         _completed(stdout="activated\n"),  # _wait_for_active poll
@@ -103,6 +103,35 @@ def test_connect_to_network_never_attempts_to_join_if_ssid_never_appears():
 
     assert result is False
     assert not any(call[:2] == ["connection", "up"] for call in calls)
+
+
+def test_connect_to_network_loads_the_written_profile_file_directly(tmp_path, monkeypatch):
+    """Switched from a blanket "connection reload" (rescans every system
+    connection NM knows about) to "connection load <path>", targeted at
+    the exact file just written. This is nmcli's documented way to pick
+    up one new or changed keyfile, and was the other half (with
+    psk-flags=0) of the attempted fix for nmcli occasionally reporting
+    this connection's secret as missing right after a delete+rewrite.
+    See TARGET_SECRET_MISSING_MARKER and CLAUDE.md."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    calls = []
+
+    def record(args, **kwargs):
+        calls.append(list(args))
+        return _completed(stdout="Bunkeren\nactivated\n")
+
+    with patch("network_manager.subprocess.run", side_effect=record), patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", "secret", timeout_s=5, scan_timeout_s=5)
+
+    assert result is True
+    expected_path = str(tmp_path / f"{network_manager.TARGET_CONNECTION_NAME}.nmconnection")
+    assert ["nmcli", "connection", "load", expected_path] in calls
+    assert not any(call == ["nmcli", "connection", "reload"] for call in calls)
 
 
 def test_connect_to_network_simulate_mode_never_shells_out(tmp_path, monkeypatch):
@@ -179,11 +208,11 @@ def test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing(t
         _completed(),  # connection delete (initial cleanup)
         _completed(),  # rescan, inside _wait_for_ssid
         _completed(stdout="Bunkeren\n"),  # wifi list, found immediately
-        _completed(),  # connection reload (attempt 1)
+        _completed(),  # connection load <path> (attempt 1)
         _completed(stdout="secret\n"),  # secret-loaded check (attempt 1)
         secret_missing,  # connection up fails (attempt 1)
         _completed(),  # connection delete (cleanup before retry)
-        _completed(),  # connection reload (attempt 2)
+        _completed(),  # connection load <path> (attempt 2)
         _completed(stdout="secret\n"),  # secret-loaded check (attempt 2)
         _completed(returncode=0),  # connection up succeeds (attempt 2)
         _completed(stdout="activated\n"),  # _wait_for_active poll
@@ -216,11 +245,11 @@ def test_connect_to_network_gives_up_after_the_retry_also_fails_with_secret_miss
         _completed(),  # connection delete (initial cleanup)
         _completed(),  # rescan
         _completed(stdout="Bunkeren\n"),  # wifi list
-        _completed(),  # connection reload (attempt 1)
+        _completed(),  # connection load <path> (attempt 1)
         _completed(stdout="secret\n"),  # secret check (attempt 1)
         secret_missing,  # connection up fails (attempt 1)
         _completed(),  # connection delete (cleanup before retry)
-        _completed(),  # connection reload (attempt 2)
+        _completed(),  # connection load <path> (attempt 2)
         _completed(stdout="secret\n"),  # secret check (attempt 2)
         secret_missing,  # connection up fails again (attempt 2)
     ]
@@ -249,7 +278,7 @@ def test_connect_to_network_does_not_retry_on_an_unrelated_nmcli_error(tmp_path,
         _completed(),  # connection delete
         _completed(),  # rescan
         _completed(stdout="Bunkeren\n"),  # wifi list
-        _completed(),  # connection reload
+        _completed(),  # connection load <path>
         _completed(stdout="secret\n"),  # secret check
         _completed(returncode=1, stderr="Error: some unrelated nmcli failure"),  # connection up fails
     ]
@@ -319,6 +348,7 @@ def test_write_target_connection_profile_contains_ssid_interface_and_password(tm
     assert "interface-name=wlo1" in contents
     assert "ssid=Bunkeren" in contents
     assert "psk=hunter2" in contents
+    assert "psk-flags=0" in contents
 
 
 def test_write_target_connection_profile_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):

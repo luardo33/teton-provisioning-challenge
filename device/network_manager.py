@@ -425,6 +425,18 @@ class NetworkManager:
             "[wifi-security]\n"
             "key-mgmt=wpa-psk\n"
             f"psk={password}\n"
+            # Without an explicit flags value, whether this secret counts as
+            # "already stored, no agent needed" is left for NetworkManager to
+            # infer, and that inference happens at the moment the file is
+            # parsed. Right after a delete+rewrite of the same filename, that
+            # moment can land before NM's own parse of this file has fully
+            # settled (see TARGET_SECRET_MISSING_MARKER and the "connection
+            # load" comment below). Writing 0 (NM_SETTING_SECRET_FLAG_NONE)
+            # here makes that explicit in the file itself, so there is
+            # nothing left to infer: this was seen as a plausible
+            # contributor to the real-hardware race, not a confirmed single
+            # cause, see CLAUDE.md.
+            "psk-flags=0\n"
             "\n"
             "[ipv4]\n"
             "method=auto\n"
@@ -463,15 +475,21 @@ class NetworkManager:
         actually matters: the target SSID showing up in a fresh scan,
         bounded by scan_timeout_s, before attempting to join at all.
 
-        Seen once on real hardware: "connection up" failing right after
-        the keyfile write and reload below, with nmcli reporting the
-        wifi-security secret as missing even though the keyfile on disk
-        already has it (TARGET_SECRET_MISSING_MARKER). This waits for
-        nmcli's own view of the connection to actually show the secret
-        before calling "connection up", and if that join still fails with
-        this exact message, rewrites the profile and tries once more
-        before giving up, since on real hardware a retry has always
-        succeeded immediately. See CLAUDE.md for the full writeup.
+        Seen on real hardware more than once: "connection up" failing
+        right after the keyfile write and load below, with nmcli reporting
+        the wifi-security secret as missing even though the keyfile on
+        disk already has it (TARGET_SECRET_MISSING_MARKER). The first time,
+        a single retry of the whole write/load/up sequence recovered
+        immediately. The second time, both the first attempt and that one
+        retry failed with the exact same message, which is why this now
+        also writes the secret with explicit psk-flags=0 and loads the
+        written file directly with "connection load <path>" instead of a
+        blanket "connection reload", on top of waiting for nmcli's own
+        view of the connection to show the secret before calling
+        "connection up" at all. None of this is a confirmed root-cause fix
+        (nothing here runs under real nmcli in CI); the bounded retry
+        stays in place as a safety net either way. See CLAUDE.md for the
+        full writeup.
         """
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
@@ -503,11 +521,22 @@ class NetworkManager:
 
         max_attempts = 2
         for attempt in range(1, max_attempts + 1):
-            self._write_target_connection_profile(interface, ssid, password)
-            # Force NetworkManager to notice the keyfile just written,
-            # rather than relying on its own inotify watch to pick it up
-            # in time.
-            self._run(["connection", "reload"])
+            profile_path = self._write_target_connection_profile(interface, ssid, password)
+            # Force NetworkManager to notice the keyfile just written.
+            # Previously this was "connection reload", which rescans every
+            # system connection file NM knows about looking for anything
+            # changed out of band. "connection load <path>" instead targets
+            # this exact file: it is nmcli's documented way to pick up one
+            # new or just-changed keyfile, and gives NM one specific file to
+            # parse right now instead of a sweep over everything, which is
+            # less work to race against. This is the other half of the
+            # psk-flags=0 change above: together they were the best
+            # explanation found for nmcli occasionally reporting this
+            # connection's secret as missing immediately after a
+            # delete+rewrite (TARGET_SECRET_MISSING_MARKER), though the
+            # exact root cause is still not confirmed, since nothing here
+            # runs under real nmcli in CI. See CLAUDE.md.
+            self._run(["connection", "load", profile_path])
             if not self._wait_for_secret_loaded():
                 logger.debug(
                     "nmcli did not report the target connection's secret "
