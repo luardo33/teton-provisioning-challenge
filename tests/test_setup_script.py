@@ -55,6 +55,20 @@ def test_installs_from_requirements_txt_with_break_system_packages():
     assert "requirements.txt" in script
 
 
+def test_installs_python_packages_as_root_not_the_invoking_user():
+    # device/app.py always runs as root (manually with sudo, or under
+    # systemd), because nmcli and binding port 80 both need root. A
+    # plain, non-sudo "pip install" here installs into the invoking
+    # user's own ~/.local, which root's Python does not see, so
+    # app.py would fail with ModuleNotFoundError the moment it is
+    # actually run, even right after "pip install" reported success.
+    # Caught on real hardware: a fresh Ubuntu live session ran this
+    # script as the "ubuntu" user, then "sudo python3 app.py" failed
+    # with ModuleNotFoundError: No module named 'flask'.
+    script = _read_script()
+    assert "sudo pip install" in script
+
+
 def test_exits_on_first_failure():
     # set -e (as part of -euo pipefail) is what makes a failed apt
     # install stop the script instead of silently continuing to pip

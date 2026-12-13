@@ -32,13 +32,17 @@ sudo apt update
 sudo apt install -y python3 python3-pip nodejs npm network-manager
 
 # Ubuntu's system Python is "externally managed" (PEP 668); without
-# this flag pip refuses to install anything outside a venv. A venv is
-# usually the right answer, but the device-side service actually runs
-# as root, manually with sudo or under systemd (see
-# systemd/teton-provisioning.service), where a per-user venv would not
-# be on PATH anyway. Installing system-wide here matches how the real
-# device image installs Python dependencies.
-pip install --break-system-packages -r requirements.txt
+# --break-system-packages pip refuses to install anything outside a
+# venv. A venv is usually the right answer, but device/app.py itself
+# runs as root (manually with sudo, or under systemd, see
+# systemd/teton-provisioning.service), because nmcli and binding port
+# 80 both need root. A plain "pip install" here, run as the regular
+# user, installs into that user's own ~/.local, which root's own
+# Python does not see, so app.py would fail with ModuleNotFoundError
+# the moment it is actually run with sudo. Installing with sudo here
+# puts the packages somewhere root's Python can see, matching what
+# actually runs the app.
+sudo pip install --break-system-packages -r requirements.txt
 
 echo
 echo "Setup complete."
