@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
-from network_manager import NetworkManager
+from network_manager import ApConfig, NetworkManager
 
 
 def _completed(stdout="", returncode=0, stderr=""):
@@ -123,6 +123,65 @@ def test_real_password_never_appears_in_a_log_line(caplog):
 
     assert secret_password not in caplog.text
     assert "***" in caplog.text
+
+
+# -- best_effort cleanup calls must not log as scary, unexplained errors ----
+#
+# start_access_point(), stop_access_point(), and connect_to_network() each
+# begin by deleting a same-named connection profile that may not exist yet
+# (first run, or any run after a clean teardown). nmcli correctly reports
+# that as a failure, but the caller never treats it as one, so logging it
+# unconditionally at ERROR made every normal run print a line that looked
+# like something was broken when nothing was.
+
+
+def test_run_logs_best_effort_failures_at_debug_not_error(caplog):
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(returncode=1, stderr="Error: unknown connection 'x'."),
+    ):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm._run(["connection", "delete", "x"], best_effort=True)
+
+    assert "unknown connection" in caplog.text
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
+
+
+def test_run_still_logs_non_best_effort_failures_at_error(caplog):
+    """Regression check: a real failure the caller does act on (e.g. the
+    hotspot command itself) must keep showing up at ERROR, unaffected by
+    the best_effort path added for the cleanup calls."""
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(returncode=1, stderr="Error: some real failure."),
+    ):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm._run(["device", "wifi", "hotspot"])
+
+    assert any(r.levelname == "ERROR" for r in caplog.records)
+
+
+def test_start_access_point_does_not_log_an_error_on_the_first_ever_run(caplog):
+    """End-to-end version of the above: a fresh device with no stale
+    teton-provisioning-ap profile to delete must start its AP without
+    printing anything at ERROR, even though nmcli's own delete call
+    fails."""
+    nm = NetworkManager(simulate=False)
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if args[:2] == ["connection", "delete"]:
+            return _completed(returncode=1, stderr="Error: unknown connection.")
+        return _completed(returncode=0)
+
+    with patch("network_manager.subprocess.run", side_effect=fake_run):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm.start_access_point(ApConfig(interface="wlo1", ssid="Teton-Setup-x", passphrase="pw"))
+
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
 
 
 def test_redact_for_log_only_touches_the_value_after_password():
@@ -292,3 +351,97 @@ def test_prestage_captive_dns_failure_is_logged_not_raised(tmp_path, monkeypatch
         with caplog.at_level("WARNING", logger="teton.network_manager"):
             nm.prestage_captive_dns()  # must not raise
     assert "Could not pre-stage captive-portal DNS hijack" in caplog.text
+
+
+# -- single-client limit: at most one device may hold a lease on the AP -----
+#
+# A physical-button confirmation (see docs/ARCHITECTURE.md's headless-device
+# section) cannot by itself say which of several connected phones it is
+# meant to approve. This closes that ambiguity one layer down, at the DHCP
+# server, so there is never more than one candidate connected in the first
+# place. It reuses the same conf-dir mechanism as the captive-DNS hijack,
+# including the same "must be written before the AP's dnsmasq first spawns"
+# constraint, since this file is also only read at dnsmasq startup.
+
+
+def test_limit_ap_to_single_client_writes_the_lease_cap(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    nm.limit_ap_to_single_client()
+
+    conf = tmp_path / network_manager.DHCP_SINGLE_CLIENT_FILE
+    assert conf.read_text() == "dhcp-lease-max=1\n"
+
+
+def test_limit_ap_to_single_client_is_unconditional_unlike_the_dns_hijack(tmp_path, monkeypatch):
+    """Unlike enable_captive_dns, this value never depends on anything
+    discovered at runtime, so repeated calls always just (re)write the
+    same fixed content rather than comparing against what is already
+    there."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    nm.limit_ap_to_single_client()
+    nm.limit_ap_to_single_client()
+
+    conf = tmp_path / network_manager.DHCP_SINGLE_CLIENT_FILE
+    assert conf.read_text() == "dhcp-lease-max=1\n"
+
+
+def test_remove_single_client_limit_removes_the_file(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    nm.limit_ap_to_single_client()
+    conf = tmp_path / network_manager.DHCP_SINGLE_CLIENT_FILE
+    assert conf.exists()
+
+    nm.remove_single_client_limit()
+    assert not conf.exists()
+
+
+def test_remove_single_client_limit_is_a_no_op_if_nothing_to_remove(tmp_path, monkeypatch):
+    """Must not raise just because the AP was never limited in the first
+    place (e.g. limit_ap_to_single_client itself failed earlier)."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    nm.remove_single_client_limit()  # must not raise
+
+
+def test_single_client_limit_is_simulated_and_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=True)
+    nm.limit_ap_to_single_client()
+    nm.remove_single_client_limit()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_limit_ap_to_single_client_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path / "does" / "not" / "exist"))
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.os.makedirs", side_effect=OSError("Permission denied")):
+        with caplog.at_level("WARNING", logger="teton.network_manager"):
+            nm.limit_ap_to_single_client()  # must not raise
+    assert "Could not write single-client DHCP limit" in caplog.text
+
+
+def test_remove_single_client_limit_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    nm.limit_ap_to_single_client()
+    with patch("network_manager.os.remove", side_effect=OSError("Permission denied")):
+        with caplog.at_level("WARNING", logger="teton.network_manager"):
+            nm.remove_single_client_limit()  # must not raise
+    assert "Could not remove single-client DHCP limit file" in caplog.text

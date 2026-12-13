@@ -50,6 +50,20 @@ TARGET_CONNECTION_NAME = "teton-target-network"
 DNSMASQ_HIJACK_DIR = "/etc/NetworkManager/dnsmasq-shared.d"
 DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 
+# Same conf-dir, a different dnsmasq setting: dhcp-lease-max caps how many
+# DHCP leases this dnsmasq instance will ever hand out at once. Setting it
+# to 1 means at most one device can hold a usable IP address on the setup
+# AP at any moment. A second phone can still associate to the Wi-Fi radio
+# itself (dnsmasq does not control that, hostapd/wpa_supplicant does), but
+# without a lease it has no IP in the AP's subnet and no route to this
+# device's HTTP server, so it cannot reach /api/pair or /api/provision at
+# all. This is enforcement at the DHCP layer, not the application layer:
+# it closes the "which of two connected phones does a physical-button
+# confirmation apply to" ambiguity by making sure there is never more
+# than one actual candidate. See docs/ARCHITECTURE.md for why this is a
+# different, complementary fix to the PIN, not a replacement for it.
+DHCP_SINGLE_CLIENT_FILE = "10-teton-single-client.conf"
+
 # NetworkManager's "shared" connection mode has used this exact gateway
 # address as its deterministic default for its autoconfigured subnet for a
 # long time, as long as that address is not already in use elsewhere on the
@@ -95,7 +109,18 @@ class NetworkManager:
 
     # -- low level -----------------------------------------------------
 
-    def _run(self, args: list[str]) -> subprocess.CompletedProcess:
+    def _run(self, args: list[str], best_effort: bool = False) -> subprocess.CompletedProcess:
+        """best_effort=True marks a call whose own caller never treats a
+        non-zero exit as a real failure, such as an idempotent "delete
+        this profile if it exists" cleanup, where nmcli's "unknown
+        connection" just means there was nothing to clean up. Logging
+        that at ERROR unconditionally meant every single AP start, on
+        the very first run or any run after a clean teardown, printed a
+        scary-looking error line for a condition that was never actually
+        a problem. Such a call is still logged, just at DEBUG, so the
+        detail is there for anyone actually debugging nmcli behavior,
+        without reading as something broken on every normal run.
+        """
         logger.debug("nmcli %s", " ".join(_redact_for_log(args)))
         if self.simulate:
             logger.info("[SIMULATE] would run: nmcli %s", " ".join(_redact_for_log(args)))
@@ -107,7 +132,14 @@ class NetworkManager:
             check=False,
         )
         if result.returncode != 0:
-            logger.error("nmcli failed: %s", result.stderr.strip())
+            if best_effort:
+                logger.debug(
+                    "nmcli %s (non-zero, expected if there was nothing to do): %s",
+                    " ".join(_redact_for_log(args)),
+                    result.stderr.strip(),
+                )
+            else:
+                logger.error("nmcli failed: %s", result.stderr.strip())
         return result
 
     # -- AP mode ---------------------------------------------------------
@@ -120,7 +152,9 @@ class NetworkManager:
             config.interface,
         )
         # Remove any stale profile with the same name first (idempotency).
-        self._run(["connection", "delete", AP_CONNECTION_NAME])
+        # Expected to fail with "unknown connection" whenever there is
+        # nothing stale to remove, which is the common case.
+        self._run(["connection", "delete", AP_CONNECTION_NAME], best_effort=True)
 
         result = self._run(
             [
@@ -142,8 +176,11 @@ class NetworkManager:
 
     def stop_access_point(self) -> None:
         logger.info("Stopping temporary AP")
-        self._run(["connection", "down", AP_CONNECTION_NAME])
-        self._run(["connection", "delete", AP_CONNECTION_NAME])
+        # Neither call's return code is checked: this is also best-effort
+        # cleanup, and "unknown connection" here just means the AP was
+        # already down or never started.
+        self._run(["connection", "down", AP_CONNECTION_NAME], best_effort=True)
+        self._run(["connection", "delete", AP_CONNECTION_NAME], best_effort=True)
 
     # -- captive-portal DNS hijack -----------------------------------------
     #
@@ -180,6 +217,45 @@ class NetworkManager:
                 f.write(f"address=/#/{guessed_ip}\n")
         except OSError as exc:
             logger.warning("Could not pre-stage captive-portal DNS hijack: %s", exc)
+
+    def limit_ap_to_single_client(self) -> None:
+        """Writes a dnsmasq conf-dir snippet capping this AP's DHCP server
+        to one active lease (dhcp-lease-max=1), so only one device can
+        ever hold a usable IP on the setup AP at a time.
+
+        Must be called before start_access_point(), for the same reason
+        prestage_captive_dns() must be: dnsmasq only reads *.conf files in
+        DNSMASQ_HIJACK_DIR when it starts, not on SIGHUP (see
+        enable_captive_dns's docstring for the measured proof of that).
+        Unlike the captive-DNS hijack, this value never depends on
+        anything discovered at runtime (it is always 1, by policy, not a
+        guess), so there is no equivalent of enable_captive_dns needed
+        here: nothing to compare against, nothing to conditionally
+        restart for. It is simply written once, ahead of time.
+        """
+        if self.simulate:
+            return
+        try:
+            os.makedirs(DNSMASQ_HIJACK_DIR, exist_ok=True)
+            path = os.path.join(DNSMASQ_HIJACK_DIR, DHCP_SINGLE_CLIENT_FILE)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("dhcp-lease-max=1\n")
+        except OSError as exc:
+            logger.warning("Could not write single-client DHCP limit: %s", exc)
+
+    def remove_single_client_limit(self) -> None:
+        """Mirrors disable_captive_dns(): only ever called right after
+        stop_access_point() has already torn down the AP connection and
+        its dnsmasq along with it, so there is nothing left to restart,
+        just a stale file to clean up before the next AP start."""
+        if self.simulate:
+            return
+        try:
+            path = os.path.join(DNSMASQ_HIJACK_DIR, DHCP_SINGLE_CLIENT_FILE)
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError as exc:
+            logger.warning("Could not remove single-client DHCP limit file: %s", exc)
 
     def enable_captive_dns(self, ap_ip: str) -> None:
         """Ensures the hijack file matches the AP's real ap_ip, which is
@@ -265,7 +341,10 @@ class NetworkManager:
         bounded by scan_timeout_s, before attempting to join at all.
         """
         logger.info("Joining target network on interface=%s", interface)
-        self._run(["connection", "delete", TARGET_CONNECTION_NAME])
+        # Same idempotent cleanup as start_access_point(): expected to
+        # fail with "unknown connection" whenever there is no stale
+        # profile from an earlier attempt to remove.
+        self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)
 
         if not self.simulate:
             if not self._wait_for_ssid(interface, ssid, scan_timeout_s):
