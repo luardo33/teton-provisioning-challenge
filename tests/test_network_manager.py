@@ -72,6 +72,7 @@ def test_connect_to_network_waits_for_the_scan_before_joining(tmp_path, monkeypa
         _completed(),  # rescan, inside _wait_for_ssid
         _completed(stdout="Bunkeren\n"),  # wifi list, found immediately
         _completed(),  # connection reload
+        _completed(stdout="secret\n"),  # secret-loaded check, sees it immediately
         _completed(returncode=0),  # connection up
         _completed(stdout="activated\n"),  # _wait_for_active poll
     ]
@@ -114,6 +115,152 @@ def test_connect_to_network_simulate_mode_never_shells_out(tmp_path, monkeypatch
     assert result is True
     run_mock.assert_not_called()
     assert list(tmp_path.iterdir()) == []  # simulate mode must not touch disk either
+
+
+# -- _wait_for_secret_loaded: the fix for the real-hardware "secrets were
+# required, but not provided" failure (see CLAUDE.md) --
+
+
+def test_wait_for_secret_loaded_returns_true_once_nmcli_reports_it():
+    """Right after "connection reload", nmcli can briefly still report no
+    secret for the connection just written to disk. The first check can
+    legitimately come back empty; this must keep polling rather than
+    giving up on the first empty result."""
+    nm = NetworkManager(simulate=False)
+    responses = [
+        _completed(stdout=""),  # not loaded yet
+        _completed(stdout="thepassword\n"),  # now it is
+    ]
+    with patch("network_manager.subprocess.run", side_effect=responses), patch(
+        "network_manager.time.sleep"
+    ):
+        found = nm._wait_for_secret_loaded(timeout_s=5, poll_interval_s=0.01)
+    assert found is True
+
+
+def test_wait_for_secret_loaded_gives_up_after_the_timeout():
+    nm = NetworkManager(simulate=False)
+    clock = _FakeClock()
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(stdout=""),
+    ), patch("network_manager.time.time", clock.time), patch(
+        "network_manager.time.sleep", clock.sleep
+    ):
+        found = nm._wait_for_secret_loaded(timeout_s=3, poll_interval_s=1)
+    assert found is False
+
+
+# -- connect_to_network: retrying the real "secrets were required, but not
+# provided" failure seen once on real hardware (see CLAUDE.md) --
+
+
+def test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing(tmp_path, monkeypatch):
+    """Seen once on real hardware: "connection up" failing right after a
+    keyfile write and reload, with nmcli reporting the wifi-security
+    secret as missing even though the keyfile on disk already has it.
+    A retry of the whole write/reload/up sequence must recover without
+    the caller ever seeing a failure, matching what happened when a
+    human retried manually through the captive portal."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    secret_missing = _completed(
+        returncode=1,
+        stderr=(
+            "Warning: password for '802-11-wireless-security.psk' not given "
+            "in 'passwd-file' and nmcli cannot ask without '--ask' option.\n"
+            "Error: Connection activation failed: Secrets were required, but "
+            "not provided."
+        ),
+    )
+    responses = [
+        _completed(),  # connection delete (initial cleanup)
+        _completed(),  # rescan, inside _wait_for_ssid
+        _completed(stdout="Bunkeren\n"),  # wifi list, found immediately
+        _completed(),  # connection reload (attempt 1)
+        _completed(stdout="secret\n"),  # secret-loaded check (attempt 1)
+        secret_missing,  # connection up fails (attempt 1)
+        _completed(),  # connection delete (cleanup before retry)
+        _completed(),  # connection reload (attempt 2)
+        _completed(stdout="secret\n"),  # secret-loaded check (attempt 2)
+        _completed(returncode=0),  # connection up succeeds (attempt 2)
+        _completed(stdout="activated\n"),  # _wait_for_active poll
+    ]
+    with patch("network_manager.subprocess.run", side_effect=responses) as run_mock, patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", "secret", timeout_s=5, scan_timeout_s=5)
+
+    assert result is True
+    up_calls = [c.args[0] for c in run_mock.call_args_list if c.args[0][1:3] == ["connection", "up"]]
+    assert len(up_calls) == 2
+
+
+def test_connect_to_network_gives_up_after_the_retry_also_fails_with_secret_missing(tmp_path, monkeypatch):
+    """The retry is bounded at one: if nmcli reports the same failure
+    again right after a second write/reload, this must give up and
+    report failure rather than retrying forever. The responses list
+    below has exactly as many entries as two attempts need, so a third
+    attempt would raise StopIteration and fail this test on its own."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    secret_missing = _completed(
+        returncode=1,
+        stderr="Error: Connection activation failed: Secrets were required, but not provided.",
+    )
+    responses = [
+        _completed(),  # connection delete (initial cleanup)
+        _completed(),  # rescan
+        _completed(stdout="Bunkeren\n"),  # wifi list
+        _completed(),  # connection reload (attempt 1)
+        _completed(stdout="secret\n"),  # secret check (attempt 1)
+        secret_missing,  # connection up fails (attempt 1)
+        _completed(),  # connection delete (cleanup before retry)
+        _completed(),  # connection reload (attempt 2)
+        _completed(stdout="secret\n"),  # secret check (attempt 2)
+        secret_missing,  # connection up fails again (attempt 2)
+    ]
+    with patch("network_manager.subprocess.run", side_effect=responses) as run_mock, patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", "secret", timeout_s=5, scan_timeout_s=5)
+
+    assert result is False
+    up_calls = [c.args[0] for c in run_mock.call_args_list if c.args[0][1:3] == ["connection", "up"]]
+    assert len(up_calls) == 2
+
+
+def test_connect_to_network_does_not_retry_on_an_unrelated_nmcli_error(tmp_path, monkeypatch):
+    """Only the specific "secret missing" failure gets a retry. Any other
+    nmcli failure (the AP actually rejecting the password, the device
+    disappearing, etc.) must fail immediately, since a retry can never
+    fix it. The responses list has exactly one entry for "connection
+    up", so a retry attempt would raise StopIteration and fail this
+    test on its own."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    responses = [
+        _completed(),  # connection delete
+        _completed(),  # rescan
+        _completed(stdout="Bunkeren\n"),  # wifi list
+        _completed(),  # connection reload
+        _completed(stdout="secret\n"),  # secret check
+        _completed(returncode=1, stderr="Error: some unrelated nmcli failure"),  # connection up fails
+    ]
+    with patch("network_manager.subprocess.run", side_effect=responses) as run_mock, patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", "secret", timeout_s=5, scan_timeout_s=5)
+
+    assert result is False
+    up_calls = [c.args[0] for c in run_mock.call_args_list if c.args[0][1:3] == ["connection", "up"]]
+    assert len(up_calls) == 1
 
 
 # -- the actual fix: the real facility password must never be an nmcli argument --

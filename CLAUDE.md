@@ -87,6 +87,33 @@ application-layer encryption on top of WPA2. Full design rationale is in
   debhelper) packaging only `device/` plus the systemd unit and env
   file, as one more optional, fully reversible install path alongside
   the manual `cp` steps and plain `python3 app.py` — see README.md.
+- Full real end to end provisioning, achieved and confirmed: the device
+  joined a real facility network (`ssid=Bunkeren`) and reached
+  `ip=192.168.1.27`, with `provisioning_session.py` writing the
+  provisioned marker. The first join attempt that day failed with
+  `nmcli failed: ... Secrets were required, but not provided`, right
+  after `connect_to_network()` deleted and rewrote the
+  `teton-target-network` keyfile and reloaded it. The existing fallback
+  in `provisioning_session.py` (restart the setup AP so the technician
+  can retry) caught this and the retry succeeded immediately after,
+  same credentials, no other change. Root cause not confirmed: the
+  error's wording is nmcli reporting the secret as absent, not wrong,
+  which rules out a mistyped Wi-Fi password (that only surfaces as an
+  authentication failure once nmcli has a secret to try). Leading
+  theory is a brief window where nmcli does not yet see the secret from
+  a keyfile connection that was just deleted and rewritten under the
+  same name, before `connection reload` settles. Fixed in
+  `connect_to_network()`: it now waits for nmcli's own view of the
+  connection to report the secret as loaded before calling
+  `connection up` (`_wait_for_secret_loaded`), and if the join still
+  fails with this exact message, deletes, rewrites, and retries once
+  more before giving up, mirroring the `_wait_for_device_disconnected`
+  pattern used for the AP-start races above. Covered by
+  `tests/test_network_manager.py`. Root cause still not fully confirmed
+  (nothing here runs under real `nmcli` in CI), so this is a mitigation
+  for the observed symptom, not a proven fix; if it recurs on real
+  hardware despite this, that is worth a closer look at NetworkManager's
+  own logs at the moment of failure.
 
 ## Commands
 

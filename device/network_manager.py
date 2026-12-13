@@ -37,6 +37,13 @@ logger = logging.getLogger("teton.network_manager")
 AP_CONNECTION_NAME = "teton-provisioning-ap"
 TARGET_CONNECTION_NAME = "teton-target-network"
 
+# Seen once on real hardware: nmcli running "connection up" immediately
+# after deleting and rewriting a same-named keyfile connection, then
+# reloading, can report the secret as missing even though the keyfile on
+# disk already has it. See connect_to_network()'s retry around this exact
+# message, and CLAUDE.md for the full real-hardware writeup.
+TARGET_SECRET_MISSING_MARKER = "Secrets were required, but not provided"
+
 # NetworkManager's "shared" hotspot mode (used by `nmcli device wifi
 # hotspot`, see start_access_point) runs its own dnsmasq instance for
 # the AP, and that instance reads every *.conf file in this directory
@@ -427,6 +434,16 @@ class NetworkManager:
         a fixed number of retries, this waits for the condition that
         actually matters: the target SSID showing up in a fresh scan,
         bounded by scan_timeout_s, before attempting to join at all.
+
+        Seen once on real hardware: "connection up" failing right after
+        the keyfile write and reload below, with nmcli reporting the
+        wifi-security secret as missing even though the keyfile on disk
+        already has it (TARGET_SECRET_MISSING_MARKER). This waits for
+        nmcli's own view of the connection to actually show the secret
+        before calling "connection up", and if that join still fails with
+        this exact message, rewrites the profile and tries once more
+        before giving up, since on real hardware a retry has always
+        succeeded immediately. See CLAUDE.md for the full writeup.
         """
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
@@ -456,17 +473,59 @@ class NetworkManager:
             )
             return False
 
-        self._write_target_connection_profile(interface, ssid, password)
-        # Force NetworkManager to notice the keyfile just written, rather
-        # than relying on its own inotify watch to pick it up in time.
-        self._run(["connection", "reload"])
-        result = self._run(["connection", "up", TARGET_CONNECTION_NAME, "ifname", interface])
+        max_attempts = 2
+        for attempt in range(1, max_attempts + 1):
+            self._write_target_connection_profile(interface, ssid, password)
+            # Force NetworkManager to notice the keyfile just written,
+            # rather than relying on its own inotify watch to pick it up
+            # in time.
+            self._run(["connection", "reload"])
+            if not self._wait_for_secret_loaded():
+                logger.debug(
+                    "nmcli did not report the target connection's secret "
+                    "as loaded within the wait window, attempting the "
+                    "join anyway"
+                )
+            result = self._run(["connection", "up", TARGET_CONNECTION_NAME, "ifname", interface])
 
-        if result.returncode != 0:
+            if result.returncode == 0:
+                return self._wait_for_active(timeout_s)
+
+            if attempt < max_attempts and TARGET_SECRET_MISSING_MARKER in result.stderr:
+                logger.info(
+                    "Join failed with nmcli reporting the secret as "
+                    "missing right after a reload, retrying once (known "
+                    "real-hardware timing issue, see CLAUDE.md)"
+                )
+                self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)
+                continue
+
             logger.error("Failed to join target network: %s", result.stderr.strip())
             return False
 
-        return self._wait_for_active(timeout_s)
+        return False
+
+    def _wait_for_secret_loaded(
+        self, timeout_s: float = 3.0, poll_interval_s: float = 0.2
+    ) -> bool:
+        """Polls nmcli's own view of the just-written target connection
+        until it reports the wifi-security secret as present, or gives up
+        after timeout_s.
+
+        Best-effort: if this never sees the secret, connect_to_network()
+        still tries "connection up" anyway and relies on its own retry if
+        that fails, rather than stopping the whole join attempt here.
+        """
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            result = self._run(
+                ["-s", "-g", "802-11-wireless-security.psk", "connection", "show", TARGET_CONNECTION_NAME],
+                best_effort=True,
+            )
+            if result.stdout.strip():
+                return True
+            time.sleep(poll_interval_s)
+        return False
 
     def _wait_for_ssid(
         self, interface: str, ssid: str, scan_timeout_s: float, poll_interval_s: float = 1.5
