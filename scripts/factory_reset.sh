@@ -22,9 +22,18 @@
 # work: pressing a real factory-reset button on the device would run
 # the same three steps.
 #
+# A reset run this way (or by a future button/remote-trigger watcher,
+# see docs/ARCHITECTURE.md section 6, item 8) is otherwise invisible
+# the moment the terminal it ran in closes. It is logged to the system
+# journal below (logger -t teton-factory-reset) precisely so "was this
+# device ever factory reset, and when" can be answered from
+# `journalctl -t teton-factory-reset` instead of nobody's memory.
+#
 # Usage: sudo ./scripts/factory_reset.sh
 
 set -euo pipefail
+
+LOG_TAG="teton-factory-reset"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "This needs root (it removes a system-owned file, deletes an nmcli" >&2
@@ -45,12 +54,15 @@ MARKER="${TETON_PROVISIONED_MARKER:-/var/lib/teton-provisioning/provisioned}"
 TARGET_CONNECTION_NAME="teton-target-network"
 
 echo "--- Factory reset: $(date -u --iso-8601=seconds) ---"
+logger -t "$LOG_TAG" "Factory reset started${SUDO_USER:+ (invoked by $SUDO_USER)}"
 
 if [ -f "$MARKER" ]; then
     echo "Removing provisioned marker: $MARKER"
     rm -f "$MARKER"
+    MARKER_WAS_PRESENT="yes"
 else
     echo "No provisioned marker at $MARKER (already reset, or never provisioned)"
+    MARKER_WAS_PRESENT="no"
 fi
 
 echo "Removing the saved facility-network connection, if any: $TARGET_CONNECTION_NAME"
@@ -66,3 +78,4 @@ else
 fi
 
 echo "--- Done. The device is back in setup mode. ---"
+logger -t "$LOG_TAG" "Factory reset completed (provisioned marker was present: $MARKER_WAS_PRESENT)"

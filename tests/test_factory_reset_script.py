@@ -66,3 +66,32 @@ def test_refuses_to_run_without_root_before_anything_destructive():
         i for i in (script.find('rm -f "$MARKER"'), script.find("nmcli connection delete")) if i != -1
     )
     assert guard_index < first_destructive
+
+
+def test_logs_the_reset_to_the_system_journal():
+    """A reset run by hand, or later by a button/remote-trigger watcher
+    (see docs/ARCHITECTURE.md section 6, item 8), is otherwise invisible
+    once its terminal closes. This must record the event with `logger`
+    so `journalctl -t teton-factory-reset` can answer "was this device
+    ever factory reset, and when", both at the start (so a reset that
+    fails partway through is still recorded as attempted) and once it
+    actually completes."""
+    script = _read_script()
+    assert 'LOG_TAG="teton-factory-reset"' in script
+    assert script.count('logger -t "$LOG_TAG"') == 2
+
+
+def test_logs_the_start_before_anything_destructive():
+    script = _read_script()
+    start_log_index = script.index('logger -t "$LOG_TAG" "Factory reset started')
+    first_destructive = min(
+        i for i in (script.find('rm -f "$MARKER"'), script.find("nmcli connection delete")) if i != -1
+    )
+    assert start_log_index < first_destructive
+
+
+def test_logs_completion_after_the_reset_steps():
+    script = _read_script()
+    completion_log_index = script.index('logger -t "$LOG_TAG" "Factory reset completed')
+    last_destructive = max(script.find('rm -f "$MARKER"'), script.find("nmcli connection delete"))
+    assert completion_log_index > last_destructive

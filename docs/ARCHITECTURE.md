@@ -566,6 +566,31 @@ Changes that would be needed:
    hand over connection details, nothing more. None of the three can be
    dropped on the strength of either of the others.
 
+8. **Factory reset has to be independent of `app.py`'s own lifecycle,
+   and needs its own audit trail.** `scripts/factory_reset.sh` stands in
+   for a physical reset button (item 5 above), but it cannot simply
+   become "button-press handling code inside `app.py`": once a device is
+   provisioned, `teton-provisioning.service` is not running at all
+   (`ConditionPathExists=!/var/lib/teton-provisioning/provisioned`), so
+   there is no live process to notice a button press or a remote reset
+   request. The real mechanism has to be a small, separate, always-on
+   watcher, independent of the provisioning service's own unit, the same
+   way a `gpio-keys` input event is normally handled in a BSP: a tiny
+   dedicated systemd unit watching for the button (or, for a
+   remote-triggered reset, listening for a command from Smith) that
+   performs the reset steps and then starts
+   `teton-provisioning.service` itself, rather than code living inside
+   the service it is meant to reset.
+
+   This also feeds directly into item 3's fleet audit trail: "device
+   #137 was factory reset at 14:32 by a technician" is exactly the kind
+   of event that reporting path would need to carry to Smith, alongside
+   "device #137 was provisioned." Locally, `scripts/factory_reset.sh`
+   now logs its own run to the system journal (`logger`, tagged
+   `teton-factory-reset`), so a reset is at least recorded today
+   (`journalctl -t teton-factory-reset`), even before the always-on
+   watcher and the fleet-reporting side of this exist.
+
 What would **not** need to change: the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, because it is
 already per-device and per-session; scaling is a workflow and
