@@ -94,19 +94,26 @@ man-in-the-middle on the local channel. We judged that trade-off
 acceptable for a device that is physically being handled by a trusted
 technician in a facility, not deployed over an open public network.
 
-**Known residual risk, called out rather than hidden:** the final step
-(`nmcli device wifi connect ... password ...`) passes the target
-password as a process argument. On a standard Linux system this is
-briefly visible to anything reading `/proc/<pid>/cmdline` on that host
-(a local root-level attacker, not a remote or wireless one), and may be
-captured by the system's own process-accounting or audit logs depending
-on local configuration. The alternative, writing a NetworkManager
-connection profile file with `0600` permissions and loading it instead
-of passing the password on the command line, removes this specific
-exposure and would be the right hardening step before a production
-fleet rollout; it was left out of this demo to keep the amount of
-device-local file and permission handling in scope for the time
-available.
+**A residual risk that was found and then fixed, not just documented:**
+the final step used to run `nmcli device wifi connect ... password
+...`, passing the target password as a process argument. On a standard
+Linux system this was briefly visible to anything reading
+`/proc/<pid>/cmdline` on that host (a local root-level attacker, not a
+remote or wireless one), and could be captured by the system's own
+process-accounting or audit logs depending on local configuration.
+`network_manager.py`'s `connect_to_network()` now writes a
+NetworkManager connection profile directly to
+`/etc/NetworkManager/system-connections/` as a `0600` keyfile
+(`_write_target_connection_profile`), with the mode set at the moment
+the file is created rather than applied afterward, and only runs
+`nmcli connection up` to bring it online. The password never appears on
+that command line at all now; only the non-secret SSID and interface
+name do. The setup AP's own one-time password (`start_access_point`)
+still passes through nmcli as a command argument the same way as
+before, left as is deliberately: it is random, single-session, and
+expired within minutes, a materially smaller risk than a standing
+facility password, so it did not need the same fix to close the gap
+that mattered.
 
 ### Captive portal: convenience, not a new trust anchor
 

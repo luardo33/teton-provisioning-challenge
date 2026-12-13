@@ -53,6 +53,15 @@ application-layer encryption on top of WPA2. Full design rationale is in
   would — see `docs/ARCHITECTURE.md`'s trust-model section for why.
   Not yet verified on real hardware beyond what `scripts/demo.sh`
   exercises.
+- Real facility Wi-Fi password no longer passed to `nmcli` as a command
+  argument. `connect_to_network()` now writes it into a `0600`
+  NetworkManager keyfile (`_write_target_connection_profile` in
+  `device/network_manager.py`) and only runs `nmcli connection up`,
+  closing the `/proc/<pid>/cmdline` exposure window this file used to
+  list as a known gap. Built and tested
+  (`tests/test_network_manager.py`). The setup AP's own one-time
+  password is unaffected, by design, see `docs/ARCHITECTURE.md` section
+  3.
 - `systemd/teton-provisioning.service`: a unit for running
   `device/app.py` under systemd with `Restart=on-failure`, validated
   with `systemd-analyze verify` and covered by
@@ -147,12 +156,6 @@ of how it looks:
 
 ## Known gaps, intentionally left for later
 
-- `nmcli device wifi connect ... password ...` passes the password as a
-  process argument, briefly visible via `/proc/<pid>/cmdline` on the
-  device itself. Documented in `docs/ARCHITECTURE.md` section 3. The fix
-  (write a NetworkManager connection profile file with `0600` perms
-  instead) is a real improvement, not a nice-to-have, before any
-  production fleet use.
 - No fleet-level audit/reporting (status callback to Smith). Scaling
   notes are in `docs/ARCHITECTURE.md` section 6; don't build this
   speculatively until it's actually needed.

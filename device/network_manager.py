@@ -64,6 +64,16 @@ DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 # different, complementary fix to the PIN, not a replacement for it.
 DHCP_SINGLE_CLIENT_FILE = "10-teton-single-client.conf"
 
+# NetworkManager watches this directory for connection profile files
+# (*.nmconnection, "keyfile" format). connect_to_network() writes the
+# target network's profile directly here instead of passing the real
+# facility password to nmcli as a command-line argument, which would
+# otherwise be briefly visible to anything able to read
+# /proc/<pid>/cmdline while that command runs. A module-level constant,
+# not hardcoded inline, so tests can point it at a throwaway directory
+# instead of the real system path.
+NM_SYSTEM_CONNECTIONS_DIR = "/etc/NetworkManager/system-connections"
+
 # NetworkManager's "shared" connection mode has used this exact gateway
 # address as its deterministic default for its autoconfigured subnet for a
 # long time, as long as that address is not already in use elsewhere on the
@@ -82,10 +92,14 @@ class NetworkOperationError(RuntimeError):
 
 def _redact_for_log(args: list[str]) -> list[str]:
     """Return a copy of an nmcli argument list with any value following a
-    literal "password" token replaced. nmcli takes the Wi-Fi password as
-    a plain positional argument, which otherwise ends up verbatim in the
-    log line below, including the real target-network password on real
-    hardware, not just in simulate mode."""
+    literal "password" token replaced. nmcli takes a Wi-Fi password as a
+    plain positional argument, which otherwise ends up verbatim in the
+    log line below. connect_to_network() no longer passes the real
+    facility password to nmcli this way (see
+    _write_target_connection_profile), but start_access_point() still
+    passes the setup AP's own one-time password as a "password" argument,
+    and this redaction covers that and any future nmcli call shaped the
+    same way."""
     redacted = list(args)
     for i, token in enumerate(redacted):
         if token == "password" and i + 1 < len(redacted):
@@ -215,6 +229,7 @@ class NetworkManager:
             path = os.path.join(DNSMASQ_HIJACK_DIR, DNSMASQ_HIJACK_FILE)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(f"address=/#/{guessed_ip}\n")
+            logger.debug("Pre-staged captive-portal DNS hijack for guessed gateway %s", guessed_ip)
         except OSError as exc:
             logger.warning("Could not pre-stage captive-portal DNS hijack: %s", exc)
 
@@ -240,6 +255,7 @@ class NetworkManager:
             path = os.path.join(DNSMASQ_HIJACK_DIR, DHCP_SINGLE_CLIENT_FILE)
             with open(path, "w", encoding="utf-8") as f:
                 f.write("dhcp-lease-max=1\n")
+            logger.info("Setup AP limited to a single connected device (dhcp-lease-max=1)")
         except OSError as exc:
             logger.warning("Could not write single-client DHCP limit: %s", exc)
 
@@ -316,6 +332,51 @@ class NetworkManager:
 
     # -- joining the real network -----------------------------------------
 
+    def _write_target_connection_profile(self, interface: str, ssid: str, password: str) -> str:
+        """Writes the target network's connection as a NetworkManager
+        keyfile at NM_SYSTEM_CONNECTIONS_DIR, with 0600 permissions from
+        the moment the file is created (the mode is passed directly to
+        os.open's O_CREAT, not applied with a separate chmod afterward,
+        which would leave a brief window at the more permissive default
+        mode).
+
+        This exists so the real facility Wi-Fi password never has to be
+        passed to nmcli as a command-line argument, which would make it
+        briefly visible to anything able to read /proc/<pid>/cmdline
+        while that command runs. The setup AP's own one-time password
+        (start_access_point) is not changed by this: it is random,
+        single-session, and expired within minutes of being shown, a
+        different risk than a standing facility password.
+        """
+        if self.simulate:
+            return os.path.join(NM_SYSTEM_CONNECTIONS_DIR, f"{TARGET_CONNECTION_NAME}.nmconnection")
+        os.makedirs(NM_SYSTEM_CONNECTIONS_DIR, exist_ok=True)
+        path = os.path.join(NM_SYSTEM_CONNECTIONS_DIR, f"{TARGET_CONNECTION_NAME}.nmconnection")
+        contents = (
+            "[connection]\n"
+            f"id={TARGET_CONNECTION_NAME}\n"
+            "type=wifi\n"
+            f"interface-name={interface}\n"
+            "\n"
+            "[wifi]\n"
+            "mode=infrastructure\n"
+            f"ssid={ssid}\n"
+            "\n"
+            "[wifi-security]\n"
+            "key-mgmt=wpa-psk\n"
+            f"psk={password}\n"
+            "\n"
+            "[ipv4]\n"
+            "method=auto\n"
+            "\n"
+            "[ipv6]\n"
+            "method=auto\n"
+        )
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(contents)
+        return path
+
     def connect_to_network(
         self,
         interface: str,
@@ -327,15 +388,17 @@ class NetworkManager:
         """Join the target Wi-Fi network as a client using the given credentials.
 
         Returns True if NetworkManager reports the connection as active
-        within timeout_s, False otherwise. Credentials are passed to nmcli
-        as process arguments, never written to a world-readable file, and
-        never logged.
+        within timeout_s, False otherwise. The password is written
+        straight into a 0600 keyfile connection profile
+        (_write_target_connection_profile), never passed to nmcli as a
+        command-line argument: only the non-secret SSID and interface
+        name still appear on the command line, in "connection up".
 
         The radio was just running in AP mode (start_access_point /
         stop_access_point). NetworkManager's scan cache is stale right
-        after that switch, so an immediate "device wifi connect" can fail
-        with "no network with SSID found" even though the target network
-        is reachable and the credentials are correct. Rather than guessing
+        after that switch, so an immediate join attempt can fail with
+        "no network with SSID found" even though the target network is
+        reachable and the credentials are correct. Rather than guessing
         a fixed number of retries, this waits for the condition that
         actually matters: the target SSID showing up in a fresh scan,
         bounded by scan_timeout_s, before attempting to join at all.
@@ -343,38 +406,36 @@ class NetworkManager:
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
         # fail with "unknown connection" whenever there is no stale
-        # profile from an earlier attempt to remove.
+        # profile from an earlier attempt to remove. This also deletes
+        # the old keyfile on disk, if one is left over from a prior
+        # attempt.
         self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)
 
-        if not self.simulate:
-            if not self._wait_for_ssid(interface, ssid, scan_timeout_s):
-                logger.error(
-                    "Gave up waiting for ssid to appear in scan results after %.0fs",
-                    scan_timeout_s,
-                )
-                return False
-
-        result = self._run(
-            [
-                "device",
-                "wifi",
-                "connect",
-                ssid,
-                "password",
-                password,
-                "ifname",
-                interface,
-                "name",
-                TARGET_CONNECTION_NAME,
-            ]
-        )
-
         if self.simulate:
+            logger.info(
+                "[SIMULATE] would write a keyfile connection profile (password never on "
+                "the command line) and run: nmcli connection up %s ifname %s",
+                TARGET_CONNECTION_NAME,
+                interface,
+            )
             # Simulated "real" network join always succeeds so the rest of
             # the pipeline (status reporting back to the configurator) can
             # be exercised in tests.
             time.sleep(0.2)
             return True
+
+        if not self._wait_for_ssid(interface, ssid, scan_timeout_s):
+            logger.error(
+                "Gave up waiting for ssid to appear in scan results after %.0fs",
+                scan_timeout_s,
+            )
+            return False
+
+        self._write_target_connection_profile(interface, ssid, password)
+        # Force NetworkManager to notice the keyfile just written, rather
+        # than relying on its own inotify watch to pick it up in time.
+        self._run(["connection", "reload"])
+        result = self._run(["connection", "up", TARGET_CONNECTION_NAME, "ifname", interface])
 
         if result.returncode != 0:
             logger.error("Failed to join target network: %s", result.stderr.strip())

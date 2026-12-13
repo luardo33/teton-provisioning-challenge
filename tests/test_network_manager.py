@@ -62,13 +62,17 @@ def test_wait_for_ssid_gives_up_after_the_timeout():
 # -- connect_to_network: must not attempt to join before the scan sees it --
 
 
-def test_connect_to_network_waits_for_the_scan_before_joining():
+def test_connect_to_network_waits_for_the_scan_before_joining(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
     nm = NetworkManager(simulate=False)
     responses = [
         _completed(),  # connection delete (stale profile cleanup)
         _completed(),  # rescan, inside _wait_for_ssid
         _completed(stdout="Bunkeren\n"),  # wifi list, found immediately
-        _completed(returncode=0),  # device wifi connect
+        _completed(),  # connection reload
+        _completed(returncode=0),  # connection up
         _completed(stdout="activated\n"),  # _wait_for_active poll
     ]
     with patch("network_manager.subprocess.run", side_effect=responses), patch(
@@ -80,9 +84,9 @@ def test_connect_to_network_waits_for_the_scan_before_joining():
 
 def test_connect_to_network_never_attempts_to_join_if_ssid_never_appears():
     """This is the regression this fix targets: failing fast and cleanly,
-    without ever calling "device wifi connect" against a network nmcli
-    cannot yet see, instead of a blind connect attempt that nmcli always
-    rejects with "no network with SSID found" in that state."""
+    without ever bringing the target connection up against a network
+    nmcli cannot yet see, instead of a blind join attempt that nmcli
+    always rejects with "no network with SSID found" in that state."""
     nm = NetworkManager(simulate=False)
     clock = _FakeClock()
     calls = []
@@ -97,15 +101,86 @@ def test_connect_to_network_never_attempts_to_join_if_ssid_never_appears():
         result = nm.connect_to_network("wlo1", "Bunkeren", "secret", scan_timeout_s=3)
 
     assert result is False
-    assert not any(call[:3] == ["device", "wifi", "connect"] for call in calls)
+    assert not any(call[:2] == ["connection", "up"] for call in calls)
 
 
-def test_connect_to_network_simulate_mode_never_shells_out():
+def test_connect_to_network_simulate_mode_never_shells_out(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
     nm = NetworkManager(simulate=True)
     with patch("network_manager.subprocess.run") as run_mock:
         result = nm.connect_to_network("wlan0", "AnySSID", "pw")
     assert result is True
     run_mock.assert_not_called()
+    assert list(tmp_path.iterdir()) == []  # simulate mode must not touch disk either
+
+
+# -- the actual fix: the real facility password must never be an nmcli argument --
+
+
+def test_connect_to_network_never_puts_the_real_password_on_the_command_line(tmp_path, monkeypatch):
+    """Previously this called "nmcli device wifi connect <ssid> password
+    <password> ...", putting the real facility password in this
+    process's own argv, briefly visible via /proc/<pid>/cmdline to
+    anything able to read it while nmcli ran. The password must now
+    reach NetworkManager only through a 0600 keyfile on disk, never as
+    a command argument."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    secret_password = "CorrectHorseBatteryStaple123"
+    calls = []
+
+    def record(args, **kwargs):
+        calls.append(list(args))
+        return _completed(stdout="Bunkeren\nactivated\n")
+
+    with patch("network_manager.subprocess.run", side_effect=record), patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", secret_password, timeout_s=5, scan_timeout_s=5)
+
+    assert result is True
+    assert not any(secret_password in arg for call in calls for arg in call)
+    profile = tmp_path / f"{network_manager.TARGET_CONNECTION_NAME}.nmconnection"
+    assert secret_password in profile.read_text()
+
+
+def test_write_target_connection_profile_sets_0600_permissions(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    path = nm._write_target_connection_profile("wlo1", "Bunkeren", "hunter2")
+
+    mode = os.stat(path).st_mode & 0o777
+    assert mode == 0o600
+
+
+def test_write_target_connection_profile_contains_ssid_interface_and_password(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    path = nm._write_target_connection_profile("wlo1", "Bunkeren", "hunter2")
+
+    with open(path, encoding="utf-8") as f:
+        contents = f.read()
+    assert f"id={network_manager.TARGET_CONNECTION_NAME}" in contents
+    assert "interface-name=wlo1" in contents
+    assert "ssid=Bunkeren" in contents
+    assert "psk=hunter2" in contents
+
+
+def test_write_target_connection_profile_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=True)
+    nm._write_target_connection_profile("wlo1", "Bunkeren", "hunter2")
+    assert list(tmp_path.iterdir()) == []
 
 
 # -- logging must never contain the real Wi-Fi password ---------------------
@@ -218,6 +293,20 @@ def test_prestage_captive_dns_writes_the_default_guess_without_restarting(tmp_pa
     conf = tmp_path / network_manager.DNSMASQ_HIJACK_FILE
     assert conf.read_text() == f"address=/#/{network_manager.DEFAULT_SHARED_AP_GATEWAY}\n"
     restart_mock.assert_not_called()  # nothing is running yet to restart
+
+
+def test_prestage_captive_dns_logs_what_it_wrote(tmp_path, monkeypatch, caplog):
+    """Debug-level, not info: this fires on every AP start, including
+    retries, so it must not be as loud as enable_captive_dns's own
+    confirmation, but it still needs to be findable when debugging."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with caplog.at_level("DEBUG", logger="teton.network_manager"):
+        nm.prestage_captive_dns("10.42.0.1")
+
+    assert "10.42.0.1" in caplog.text
 
 
 def test_enable_captive_dns_skips_restart_when_the_prestaged_guess_already_matches(tmp_path, monkeypatch):
@@ -373,6 +462,20 @@ def test_limit_ap_to_single_client_writes_the_lease_cap(tmp_path, monkeypatch):
 
     conf = tmp_path / network_manager.DHCP_SINGLE_CLIENT_FILE
     assert conf.read_text() == "dhcp-lease-max=1\n"
+
+
+def test_limit_ap_to_single_client_logs_at_info_so_it_is_visible_by_default(tmp_path, monkeypatch, caplog):
+    """Info, not debug: unlike the DNS hijack's own internal bookkeeping,
+    this is a security-relevant setting worth confirming by default when
+    testing on real hardware, without needing debug logging turned on."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    with caplog.at_level("INFO", logger="teton.network_manager"):
+        nm.limit_ap_to_single_client()
+
+    assert any(r.levelname == "INFO" and "single" in r.message.lower() for r in caplog.records)
 
 
 def test_limit_ap_to_single_client_is_unconditional_unlike_the_dns_hijack(tmp_path, monkeypatch):
