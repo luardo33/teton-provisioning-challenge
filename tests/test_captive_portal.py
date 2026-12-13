@@ -68,6 +68,31 @@ def test_unknown_path_still_gets_the_landing_page_not_a_404():
     assert "https://10.42.0.1:8443" in resp.get_data(as_text=True)
 
 
+def test_each_os_probe_is_logged_distinctly(caplog):
+    """This module had no logging at all before: a phone's probe never
+    arriving and a probe arriving but not triggering the OS's own pop-up
+    looked identical from the outside. These lines are what let the two
+    be told apart on a real device."""
+    client = _client()
+    with caplog.at_level("INFO", logger="teton.captive_portal"):
+        client.get(ANDROID_PROBE_PATHS[0])
+        client.get(APPLE_PROBE_PATHS[0])
+        client.get(WINDOWS_PROBE_PATHS[0])
+
+    assert "Android" in caplog.text
+    assert "Apple" in caplog.text
+    assert "Windows" in caplog.text
+
+
+def test_unmatched_path_is_logged_at_debug_not_info(caplog):
+    client = _client()
+    with caplog.at_level("DEBUG", logger="teton.captive_portal"):
+        client.get("/some/random/probe/path")
+
+    debug_records = [r for r in caplog.records if r.levelname == "DEBUG"]
+    assert any("some/random/probe/path" in r.message for r in debug_records)
+
+
 def test_landing_page_never_contains_the_setup_ap_password():
     """The whole reason this server is plain HTTP, not HTTPS, is that it
     must never carry anything sensitive. The setup AP password itself is

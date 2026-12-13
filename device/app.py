@@ -248,6 +248,17 @@ def _start_captive_portal(host: str, pairing, secure_url: str) -> None:
 
 
 def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"):
+    # The one line this process is otherwise missing: confirmation of
+    # what TETON_WIFI_INTERFACE, TETON_SIMULATE, and TETON_CAPTIVE_PORT
+    # actually resolved to. Without it, mismatched env vars (the wrong
+    # interface name, simulate mode left on by accident) have no visible
+    # symptom in the log until something downstream fails confusingly.
+    logger.info(
+        "Starting Teton provisioning service: interface=%s simulate=%s captive_port=%d",
+        INTERFACE,
+        SIMULATE,
+        CAPTIVE_PORT,
+    )
     pairing = session.start()
     import qr_display
 

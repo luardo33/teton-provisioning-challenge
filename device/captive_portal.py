@@ -37,11 +37,14 @@ whole device process needs to run as root, same as nmcli already does).
 
 from __future__ import annotations
 
+import logging
 from html import escape
 
 from flask import Flask, redirect
 
 import qr_display
+
+logger = logging.getLogger("teton.captive_portal")
 
 # Paths each OS's network stack requests, unprompted, right after
 # joining a Wi-Fi network, to decide whether it has real internet access
@@ -102,6 +105,7 @@ def build_app(pairing: qr_display.PairingInfo, secure_url: str) -> Flask:
         # A real network answers with an empty HTTP 204 here. Redirecting
         # instead is what tells Android's network stack a captive portal
         # is present, and which URL to open for it.
+        logger.info("Android captive-portal probe received, redirecting to the landing page")
         return redirect("/", code=302)
 
     @app.get(APPLE_PROBE_PATHS[0])
@@ -112,16 +116,23 @@ def build_app(pairing: qr_display.PairingInfo, secure_url: str) -> Flask:
         # the more broadly compatible choice for Apple's Captive Network
         # Assistant, whose embedded browser has in the past restricted
         # navigating away from the probed path.
+        logger.info("Apple captive-portal probe received, serving the landing page directly")
         return landing_html
 
     @app.get(WINDOWS_PROBE_PATHS[0])
     @app.get(WINDOWS_PROBE_PATHS[1])
     @app.get(WINDOWS_PROBE_PATHS[2])
     def windows_probe():
+        logger.info("Windows captive-portal probe received, serving the landing page")
         return landing_html
 
     @app.get("/<path:_unused>")
     def catch_all(_unused):
+        # Catches both a genuinely unrecognized OS probe path (useful to
+        # know about, since ANDROID/APPLE/WINDOWS_PROBE_PATHS above is a
+        # list of the common ones, not an exhaustive one) and ordinary
+        # manual navigation from a technician's own browser.
+        logger.debug("Unmatched request on the captive-portal listener: /%s", _unused)
         return landing_html
 
     return app
