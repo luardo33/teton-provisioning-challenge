@@ -385,6 +385,180 @@ Changes that would be needed:
    `tests/test_factory_reset_script.py` cross-check it against the
    Python-side default so the two cannot silently drift apart.
 
+6. **A fixed per-unit identity key for devices with no screen or
+   console at all.** Section 3's fingerprint check assumes a human can
+   read live text off the device at the moment of provisioning (a
+   screen, or a connected serial/HDMI/SSH console), because
+   `KeyPair.generate()` in `provisioning_session.py` creates a brand new
+   key pair, and therefore a brand new fingerprint, every session. That
+   is deliberate for the ECDH key actually used to encrypt the Wi-Fi
+   credentials: a fresh key per session means a compromised one buys an
+   attacker nothing for the next session. But it also means the
+   fingerprint cannot be printed on a physical label at manufacturing
+   time the way this repo's README currently suggests as a headless
+   fallback, since a label is fixed and the current fingerprint is not.
+   For a unit with genuinely no live I/O at all, the real fix is a
+   second, separate key: a fixed identity key pair generated once
+   (ideally in a secure element, or at minimum on first boot and
+   persisted to disk) purely to prove "this is unit #137," with its
+   fingerprint printed on the unit's label at the factory. The
+   session's ECDH key pair stays ephemeral exactly as it is today; the
+   identity key only ever signs or otherwise vouches for it, it never
+   replaces it. This repo does not implement that second key, since
+   every device available to verify this exercise against has some form
+   of live console, but it is the concrete next step before this design
+   could ship on hardware with no display and no console port.
+
+   The one-time setup PIN (section 3) has the identical live-I/O
+   dependency (`_generate_pin()` runs in the same `__post_init__`, and
+   it is only ever shown by the same `qr_display.render_qr_terminal()`
+   call), but it cannot be fixed the same way. The fingerprint proves a
+   stable fact (device identity), so a fixed, factory-printed value is
+   fine. The PIN proves someone is physically present *right now*, for
+   *this* provisioning attempt, which is precisely what a fixed,
+   printed value would destroy: anyone who ever saw that label once
+   could use it to (re-)provision the device at any point in the
+   future, not just during this session. A genuinely screenless,
+   consoleless device needs a different proof of presence for the PIN
+   specifically, not a label, such as a physical button the technician
+   must press during the provisioning window, or an LED/beep pattern,
+   rather than a code to read and type. That keeps the "must be here
+   right now" property the PIN exists for, without needing a screen.
+
+7. **Why a physical button is not a simple drop-in replacement for the
+   PIN, and what it takes to make it one.** Item 6 proposes a physical
+   button in place of the PIN for a screenless device. Working through
+   that honestly surfaces several problems that are easy to miss, each
+   addressed below.
+
+   *This only has to work rarely, not every day.* Item 5's
+   `ConditionPathExists=!/var/lib/teton-provisioning/provisioned` means
+   the setup AP, and therefore any screen, console, or button access it
+   requires, only comes up at first commissioning or after a deliberate
+   factory reset, never on a normal boot. Whatever this costs in
+   physical access to the device, it is a one-time cost per unit (or per
+   reset), not a daily operational burden.
+
+   *Not everything on the device needs the same protection.* `device_id`,
+   the AP's SSID (`Teton-Setup-<id>`), and the AP password
+   (`_generate_ap_password()`) can all safely be fixed and printed on a
+   label, the same as a consumer router's label. None of them are meant
+   to prove presence *right now*; they only need to be unique and hard
+   to guess, which a label satisfies. The fingerprint and the PIN are
+   the two secrets that cannot simply be printed, for the two different
+   reasons item 6 already gives (the fingerprint needs a separate fixed
+   identity key, not a label for the existing ephemeral one; the PIN
+   cannot be fixed at all without destroying what it proves).
+
+   *A screenless device also loses its manual fallback, which raises the
+   bar on the QR itself.* `render_qr_terminal()`'s banner is not just the
+   QR code: it is the QR plus full plain-text instructions (the SSID,
+   the AP password, the server URL) specifically so a technician can
+   still proceed by hand if the automatic "scan and join" step does not
+   fire, an older camera app that does not recognize the `WIFI:` format,
+   a misread, or any other reason. A device with no screen cannot print
+   that fallback text anywhere, which means the QR scan is no longer one
+   convenient path among several, it is the only path, and it has no
+   degradation story if it fails for any reason. The fix is not that
+   scanning now has to work perfectly; it is that the same physical
+   label can carry the fallback redundantly, the same way a consumer
+   router's label already prints both a QR code and the plain-text
+   network name and password side by side. A label with just a QR code
+   and nothing else trades away a fallback this design already relies
+   on; a label with the QR and the same SSID/password/URL spelled out
+   next to it keeps that fallback without needing any live display.
+
+   *WPS does not apply here.* Wi-Fi Protected Setup solves the opposite
+   problem: a new client joining a network whose router already has
+   credentials, with the credentials flowing router-to-client. This
+   design needs the reverse: a device that has never seen the facility
+   network has to *learn* its credentials from a human, which WPS has no
+   mechanism for. Even as a different design, pairing the Teton Device
+   directly against the facility's real access point, WPS is a poor fit
+   for the stated environment: a hospital network of this kind is a
+   likely WPA2-Enterprise/RADIUS deployment (WPS only supports
+   pre-shared keys), IT policy commonly disables WPS because of its
+   documented PIN-mode brute-force weakness, and the push-button would
+   have to live on the facility's own router in a locked network closet,
+   not on the Teton Device. Borrowing WPS's push-button *idea* (a
+   physical event instead of a value to read) is reasonable; using the
+   WPS protocol itself is not.
+
+   *A bare button cannot say which device it is confirming.* Two phones
+   connected to the setup AP, one legitimate and one not, could both
+   have a pending `/api/provision` request at once. The button press
+   itself carries no information about which request to approve, and
+   the operator cannot see, without a screen, what credentials are in
+   either request. A naive implementation, a single global "confirmed"
+   flag checked by any pending request, makes this worse: it does not
+   even require two simultaneous requests, only that an attacker's
+   request lands inside the same confirmation window as a legitimate
+   press. The PIN does not have this problem, because the human types it
+   into the one phone they are using, which binds the confirmation to
+   that phone's request by construction; a button, being undirected, has
+   no equivalent binding unless something else provides it.
+
+   *The fix has to happen at the network layer, not the button.* The
+   right place to resolve "which phone" is to make sure there is only
+   ever one phone to ask about. `NetworkManager.limit_ap_to_single_client()`
+   (`device/network_manager.py`) writes a `dhcp-lease-max=1` dnsmasq
+   conf-dir snippet before the AP comes up, the same prestage timing
+   `prestage_captive_dns()` already established is required, since this
+   file is also only read when dnsmasq starts, not on a running
+   instance. With at most one DHCP lease available, a second phone
+   cannot get a usable IP on the AP's subnet, and without one it cannot
+   route a request to `/api/pair` or `/api/provision` at all, regardless
+   of whether it can associate to the radio itself.
+   `remove_single_client_limit()` cleans the file up at the same point
+   `disable_captive_dns()` already does, once the AP is torn down for
+   good. Both are implemented and covered by
+   `tests/test_network_manager.py` and `tests/test_session.py`. This
+   closes the button's targeting ambiguity, and narrows the earlier race
+   condition to a single remaining case: an attacker's phone connecting
+   microseconds before the legitimate one, becoming the one client the
+   button then confirms. That residual window exists whether the
+   confirmation is a PIN or a button, and request-scoping (holding the
+   one pending request open for a short window after it arrives, rather
+   than checking a persistent flag) bounds it further, but does not
+   close it to zero. For a commissioning flow built around one
+   technician handling one device at a time, that bounded residual risk
+   is reasonable to accept and document, not to treat as solved.
+   Restricting to one client also introduces a trade-off of its own: an
+   attacker in range during the commissioning window could occupy the
+   single lease first and lock the real technician out. That is a
+   denial-of-service risk, not a credential-theft risk, and is
+   considered acceptable given how short and physically supervised this
+   window is.
+
+   *Scanning the QR code does not substitute for the PIN or button
+   either, even with the single-client fix in place.* It is not that
+   scanning requires no proximity at all; connecting to the AP always
+   requires being within Wi-Fi range of it. The gap is that the two
+   proximity requirements are very different sizes. Reading a QR code or
+   a label needs arm's length and line of sight. Wi-Fi range is commonly
+   tens of meters and often reaches through a wall, into an adjacent
+   room, a corridor, or outside a window. Once the AP's credentials are
+   known, through a photo of the QR, a leaked or previously-seen label,
+   or simply being first to take the single available lease, anyone
+   within that much larger radius can reach every endpoint a legitimate
+   phone can reach, without ever having been as close to the device as
+   the scan itself required. A QR scan proves one phone was close enough
+   once, at one moment; it does not prove that whoever is connected when
+   credentials are actually submitted is that same phone, or still that
+   close. That is exactly what the PIN or button is for, and restricting
+   the AP to one client does not change it, since it only decides how
+   many phones can be the one connected, not whether that one phone is
+   the one that was ever near the hardware.
+
+   Taken together, single-client enforcement, the PIN (or its
+   button-based replacement for screenless units), and the QR code solve
+   three different problems, not one problem three ways: single-client
+   enforcement removes ambiguity about which device a confirmation
+   applies to; the PIN or button proves a human is at the device at the
+   moment credentials are submitted; the QR code is a convenient way to
+   hand over connection details, nothing more. None of the three can be
+   dropped on the strength of either of the others.
+
 What would **not** need to change: the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, because it is
 already per-device and per-session; scaling is a workflow and
