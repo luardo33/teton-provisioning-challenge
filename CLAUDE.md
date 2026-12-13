@@ -243,6 +243,24 @@ application-layer encryption on top of WPA2. Full design rationale is in
   that points reviewers at it regardless of which install path they
   used. Covered by `tests/test_factory_reset_script.py`.
 
+- Two real bugs found running `./scripts/demo.sh` directly on real
+  hardware for the first time (it had only been run in sandboxes
+  before): (1) `demo.sh`, `build_docs_pdf.py`, and `build_deb.sh` were
+  missing their executable bit, `device_commit_files`-style content
+  copies and this environment's own filesystem do not carry Unix
+  permissions, so it never surfaced until someone actually ran
+  `./scripts/demo.sh` after a real `git clone`. Fixed with
+  `git update-index --chmod=+x` on the three files (a plain local
+  `chmod` is not enough, it has to be recorded in git's own index to
+  survive a fresh clone). (2) `demo.sh` depends on `curl`
+  (`/api/debug/pin`), which `setup.sh` never installed; not guaranteed
+  present on a minimal/live Ubuntu image. Added to `setup.sh`'s apt
+  install line. Covered by `tests/test_demo_script.py` (new) and
+  `tests/test_build_docs_pdf_script.py`'s new executable-bit check;
+  `test_build_deb_script.py` already had the equivalent check for
+  `build_deb.sh`, it just could not catch this until run on a
+  filesystem that actually enforces the executable bit.
+
 ## Commands
 
 ```bash
