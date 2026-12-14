@@ -129,6 +129,19 @@ def _read_interface(env_file) -> str:
     raise AssertionError("TETON_WIFI_INTERFACE not found in env file")
 
 
+def _write_fake_systemctl(bin_dir, log_path):
+    """A fake systemctl that reports a real, running systemd (so
+    `is-system-running` succeeds, matching a real installed device) and
+    logs every call it receives to log_path, so a test can assert
+    `enable --now` actually ran. Without this, postinst finds the real
+    /usr/bin/systemctl later on PATH, whose `is-system-running` fails
+    in this sandbox (no real systemd running here), and silently falls
+    back to printing manual instructions instead."""
+    systemctl_path = bin_dir / "systemctl"
+    systemctl_path.write_text(f'#!/bin/sh\necho "$@" >> "{log_path}"\nexit 0\n')
+    systemctl_path.chmod(0o755)
+
+
 def test_postinst_auto_detects_a_single_wifi_interface(extracted_postinst, tmp_path):
     """The common real-hardware case: exactly one Wi-Fi radio. Caught
     on real hardware that a facilities technician, the PDF's own
@@ -183,6 +196,65 @@ def test_postinst_never_overwrites_an_already_customized_interface(extracted_pos
     _run_postinst(extracted_postinst, env_file, ["wlo1:wifi"], bin_dir)
 
     assert _read_interface(env_file) == "wlp3s0"
+
+
+def test_postinst_enables_and_starts_the_service_under_real_systemd(extracted_postinst, tmp_path):
+    """Matches the PDF's "usable by a non-developer" constraint: after
+    installing the package, the technician should not have to run a
+    separate enable --now themselves. Safe to do unconditionally
+    because the unit's own ConditionPathExists= makes this a no-op
+    skip on an already-provisioned device."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    systemctl_log = tmp_path / "systemctl_calls.log"
+    _write_fake_systemctl(bin_dir, systemctl_log)
+
+    result = _run_postinst(extracted_postinst, env_file, ["wlo1:wifi"], bin_dir)
+
+    assert _read_interface(env_file) == "wlo1"
+    calls = systemctl_log.read_text()
+    assert "enable --now teton-provisioning.service" in calls
+    assert "installed and started" in result.stdout
+    assert "journalctl -u teton-provisioning.service -f" in result.stdout
+
+
+def test_postinst_still_enables_the_service_even_with_an_ambiguous_interface(extracted_postinst, tmp_path):
+    """An ambiguous interface should still fail loud, not silent: the
+    unit still gets enabled, so a wrong or missing
+    TETON_WIFI_INTERFACE shows up as a real, visible failure in the
+    journal, rather than nothing happening at all."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    systemctl_log = tmp_path / "systemctl_calls.log"
+    _write_fake_systemctl(bin_dir, systemctl_log)
+
+    result = _run_postinst(extracted_postinst, env_file, ["wlan0:wifi", "wlan1:wifi"], bin_dir)
+
+    assert _read_interface(env_file) == "wlan0"
+    calls = systemctl_log.read_text()
+    assert "enable --now teton-provisioning.service" in calls
+    assert "enabled, but could not start yet" in result.stdout
+
+
+def test_postinst_does_not_start_the_service_without_real_systemd(extracted_postinst, tmp_path):
+    """The existing sandbox/CI case: no fake systemctl at all, so
+    postinst finds the real one later on PATH, whose
+    is-system-running fails here. Must fall back to the manual
+    instructions, never call enable --now blindly."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    result = _run_postinst(extracted_postinst, env_file, ["wlo1:wifi"], bin_dir)
+
+    assert "installed." in result.stdout
+    assert "Start it with" not in result.stdout
+    assert "sudo systemctl enable --now teton-provisioning.service" in result.stdout
 
 
 def test_built_package_contains_the_expected_files(built_deb_path):

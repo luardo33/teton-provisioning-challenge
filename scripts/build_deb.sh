@@ -116,7 +116,13 @@ set -e
 # it defaults to the actual file this package ships.
 ENV_FILE="${TETON_ENV_FILE:-/etc/teton-provisioning.env}"
 
+# Tracked separately from the command -v/is-system-running check itself
+# so the rest of this script can ask "are we for real here" once,
+# instead of repeating that same compound check (and its two possible
+# silent-skip reasons) at every later point that needs to know it.
+UNDER_SYSTEMD=0
 if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
+    UNDER_SYSTEMD=1
     systemctl daemon-reload || true
 fi
 
@@ -148,20 +154,68 @@ if [ -f "$ENV_FILE" ] && grep -q '^TETON_WIFI_INTERFACE=wlan0$' "$ENV_FILE" && c
     fi
 fi
 
+# Enable and start right away rather than making the technician run
+# one more command, matching the PDF's "usable by a non-developer"
+# constraint the same way the auto-detection above does. This is safe
+# to do unconditionally, on a fresh install and on every reinstall or
+# upgrade alike: the unit's own ConditionPathExists= means a device
+# that is already provisioned just skips starting, silently, exactly
+# as it would on its next normal boot. If TETON_WIFI_INTERFACE is
+# still wrong (the ambiguous zero-or-two-radios case below), this
+# still enables the unit, and it fails loudly in the journal instead
+# of silently doing nothing, which is the one signal a technician on
+# an ambiguous device actually gets.
+if [ "$UNDER_SYSTEMD" -eq 1 ]; then
+    systemctl enable --now teton-provisioning.service || true
+fi
+
 if [ -n "$DETECTED_IFACE" ]; then
-    cat <<MSG
+    if [ "$UNDER_SYSTEMD" -eq 1 ]; then
+        cat <<MSG
+teton-provisioning installed and started.
+
+Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
+TETON_WIFI_INTERFACE to it automatically in $ENV_FILE.
+
+Watch for the pairing QR code and PIN with:
+
+  sudo journalctl -u teton-provisioning.service -f
+
+The service only activates it if this device is not already
+provisioned; see README.md and docs/ARCHITECTURE.md.
+MSG
+    else
+        cat <<MSG
 teton-provisioning installed.
 
 Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
-TETON_WIFI_INTERFACE to it automatically in $ENV_FILE. Start it with:
+TETON_WIFI_INTERFACE to it automatically in $ENV_FILE. This system
+does not appear to be running under systemd right now, so start it
+yourself:
 
   sudo systemctl enable --now teton-provisioning.service
 
 The service only activates it if this device is not already
 provisioned; see README.md and docs/ARCHITECTURE.md.
 MSG
+    fi
 else
-    cat <<MSG
+    if [ "$UNDER_SYSTEMD" -eq 1 ]; then
+        cat <<MSG
+teton-provisioning installed and enabled, but could not start yet.
+
+Could not auto-detect a single Wi-Fi interface (found zero, or more
+than one). Edit $ENV_FILE and set TETON_WIFI_INTERFACE to this
+device's real Wi-Fi interface name (see README.md's "Find your Wi-Fi
+interface name"), then:
+
+  sudo systemctl restart teton-provisioning.service
+
+Until then, it will keep failing to start; see
+sudo journalctl -u teton-provisioning.service for why.
+MSG
+    else
+        cat <<MSG
 teton-provisioning installed.
 
 Before starting it, edit $ENV_FILE and set TETON_WIFI_INTERFACE to
@@ -173,6 +227,7 @@ Wi-Fi interface name"). Then:
 The service only activates it if this device is not already
 provisioned; see README.md and docs/ARCHITECTURE.md.
 MSG
+    fi
 fi
 EOF
 chmod 755 "$PKGROOT/DEBIAN/postinst"

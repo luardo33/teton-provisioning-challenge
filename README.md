@@ -300,9 +300,27 @@ facilities technician (the PDF's own "non-developer" persona) never has
 to run `nmcli device status` and edit a config file by hand. If the
 device has zero or more than one Wi-Fi radio, or you already edited the
 file yourself, it leaves it alone and prints the same manual
-instructions as before. Removing it is a single command, and a plain
-`remove` keeps your edited `/etc/teton-provisioning.env`; only `purge`
-deletes it along with the provisioned marker:
+instructions as before.
+
+`postinst` also enables and starts the service itself, right after
+installing, so `sudo apt install ./teton-provisioning_1.0.0_all.deb` is
+the last command a technician has to type. Watch the pairing QR code
+and PIN appear with:
+
+```bash
+sudo journalctl -u teton-provisioning.service -f
+```
+
+This is safe to do on every install, including a reinstall of an
+already-provisioned device: the unit's own `ConditionPathExists=` makes
+starting it a silent no-op skip in that case, same as on a normal boot.
+If the Wi-Fi interface could not be auto-detected, the service still
+gets enabled, it just fails to start until you edit the env file
+yourself, visible in `sudo journalctl -u teton-provisioning.service`.
+
+Removing it is a single command, and a plain `remove` keeps your
+edited `/etc/teton-provisioning.env`; only `purge` deletes it along
+with the provisioned marker:
 
 ```bash
 sudo apt remove teton-provisioning    # keeps /etc/teton-provisioning.env

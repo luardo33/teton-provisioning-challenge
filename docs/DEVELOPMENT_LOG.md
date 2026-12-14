@@ -655,3 +655,35 @@ path, so `tests/test_build_deb_script.py` can run the real extracted
 `PATH`, with no root and no real Wi-Fi hardware needed, covering all
 four cases: exactly one radio, two radios, zero radios, and an
 already-customized value.
+
+## Starting the service on its own after `apt install`, not just configuring it
+
+Validated the auto-detection above on real hardware the same morning,
+right after the `.deb` install actually worked end to end. That
+surfaced the next, obvious question: if the interface is already set
+automatically, why does the technician still have to type `sudo
+systemctl enable --now teton-provisioning.service` themselves?
+
+`postinst` now does that too, guarded by the same "is this actually a
+running systemd" check it already used before touching unit files.
+This is unconditionally safe to always attempt, on a brand new install
+and on a reinstall of an already-provisioned device alike: the unit's
+own `ConditionPathExists=!/var/lib/teton-provisioning/provisioned`
+means `enable --now` against a provisioned device is a silent no-op
+skip, identical to what happens on every one of its normal boots.
+
+The one case worth being deliberate about: a device where the
+interface could not be auto-detected (zero or two-plus Wi-Fi radios).
+`postinst` still enables the service there. With a wrong or missing
+`TETON_WIFI_INTERFACE`, that means a loud, visible failure in the
+journal instead of nothing happening at all, which is the one signal a
+technician on an ambiguous device actually gets, consistent with the
+loud-failure-over-silent-misconfiguration choice already made for the
+interface detection logic itself.
+
+Covered by `test_postinst_enables_and_starts_the_service_under_real_systemd`,
+`test_postinst_still_enables_the_service_even_with_an_ambiguous_interface`,
+and `test_postinst_does_not_start_the_service_without_real_systemd` in
+`tests/test_build_deb_script.py`, using a second fake command on
+`PATH` (`systemctl`, logging every call it receives) alongside the
+existing fake `nmcli`.
