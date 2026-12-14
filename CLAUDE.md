@@ -118,7 +118,8 @@ of how it looks:
 ## Known gaps, intentionally left for later
 
 - The setup button is a held keyboard key (evdev), not a real GPIO
-  button; see `device/button_listener.py` and `docs/BUTTON_TESTING.md`.
+  button; see `device/button_listener.py` and
+  `docs/CONFIGURATION_GUIDE.md`.
 - No status LED. This repo assumes a screen/console is always
   available to show the QR, fingerprint, and state; a screenless
   device would need both a fixed factory-printed identity key (not the

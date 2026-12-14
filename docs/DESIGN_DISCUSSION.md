@@ -196,8 +196,8 @@ working code.
    This flow (button instead of PIN) is what `master` now ships,
    validated end to end on real hardware including a real facility
    join with no PIN anywhere in the request — see
-   `docs/BUTTON_TESTING.md`. A real GPIO button has not been tried,
-   only the keyboard stand-in.
+   `docs/CONFIGURATION_GUIDE.md`. A real GPIO button has not been
+   tried, only the keyboard stand-in.
 
    This also feeds directly into `docs/ARCHITECTURE.md` section 6,
    item 3's fleet audit trail: "device #137 was factory reset at

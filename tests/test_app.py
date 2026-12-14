@@ -683,7 +683,7 @@ def test_api_status_has_no_error_while_still_waiting_for_credentials(client):
 def test_help_page_serves_the_rendered_guide(client):
     resp = client.get("/help")
     assert resp.status_code == 200
-    assert b"Teton Device: step-by-step configuration guide" in resp.data
+    assert b"Teton Device: configuration guide" in resp.data
 
 
 def test_help_page_rewrites_image_references_to_its_own_image_route(client):
@@ -700,7 +700,7 @@ def test_help_page_has_a_link_back_to_the_setup_page(client):
 
 
 def test_help_images_route_serves_a_real_guide_image(client):
-    resp = client.get("/help/images/01-setup-complete.jpg")
+    resp = client.get("/help/images/01-qr-scan.png")
     assert resp.status_code == 200
     assert resp.content_type.startswith("image/")
 

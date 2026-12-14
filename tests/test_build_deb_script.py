@@ -280,7 +280,7 @@ def test_built_package_contains_the_expected_files(built_deb_path):
     # why a file-listing check alone was not enough to have caught it.
     assert f".{INSTALL_PATH}/configurator_web/static/index.html" in listing
     assert f".{INSTALL_PATH}/docs/CONFIGURATION_GUIDE.md" in listing
-    assert f".{INSTALL_PATH}/docs/images/01-setup-complete.jpg" in listing
+    assert f".{INSTALL_PATH}/docs/images/01-qr-scan.png" in listing
     # configurator_cli runs on a technician's own second laptop, never
     # on the device itself -- must not ship here.
     assert "configurator_cli" not in listing
@@ -327,9 +327,9 @@ def test_a_packaged_install_can_actually_serve_its_own_pages(built_deb_path, tmp
 
     help_resp = client.get("/help")
     assert help_resp.status_code == 200
-    assert b"Teton Device: step-by-step configuration guide" in help_resp.data
+    assert b"Teton Device: configuration guide" in help_resp.data
 
-    help_image_resp = client.get("/help/images/01-setup-complete.jpg")
+    help_image_resp = client.get("/help/images/01-qr-scan.png")
     assert help_image_resp.status_code == 200
 
 

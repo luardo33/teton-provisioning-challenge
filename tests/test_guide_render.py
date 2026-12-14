@@ -8,7 +8,7 @@ import guide_render
 
 def test_renders_the_guides_own_title():
     html = guide_render.render_guide_html()
-    assert "Teton Device: step-by-step configuration guide" in html
+    assert "Teton Device: configuration guide" in html
 
 
 def test_default_image_prefix_is_left_untouched():
@@ -16,7 +16,7 @@ def test_default_image_prefix_is_left_untouched():
     must survive unchanged: this is the default, filesystem-relative
     form, with no URL space to rewrite into."""
     html = guide_render.render_guide_html()
-    assert 'src="images/01-setup-complete.jpg"' in html
+    assert 'src="images/01-qr-scan.png"' in html
 
 
 def test_image_prefix_override_rewrites_every_reference():
@@ -26,7 +26,7 @@ def test_image_prefix_override_rewrites_every_reference():
     would otherwise resolve against /help itself and get wrong."""
     html = guide_render.render_guide_html(image_url_prefix="/help/images/")
     assert 'src="images/' not in html
-    assert 'src="/help/images/01-setup-complete.jpg"' in html
+    assert 'src="/help/images/01-qr-scan.png"' in html
     # Every image in the guide must have been rewritten, not just the
     # first one: a partial rewrite would be a worse, more confusing
     # bug than no rewrite at all (some images work, some silently

@@ -47,7 +47,8 @@ device/              Runs on the Teton Device: Flask/HTTPS server,
                       wrapper.
 device/button_listener.py
                       Always-on watcher systemd runs: 3-6s opens the
-                      AP, 6+s factory-resets. See docs/BUTTON_TESTING.md.
+                      AP, 6+s factory-resets. See
+                      docs/CONFIGURATION_GUIDE.md.
 configurator_web/    Browser-based configurator, served by the device
                       itself, no install needed on the phone.
 configurator_cli/    CLI configurator, for a second laptop instead of a
@@ -64,12 +65,10 @@ docs/DESIGN_DISCUSSION.md
                       Further design discussion not asked for by the
                       brief: screenless-device identity keys, production
                       hardening, Wi-Fi password rotation, LED indication.
-docs/BUTTON_TESTING.md
-                      How to build, install, and exercise the button
-                      flow yourself.
 docs/CONFIGURATION_GUIDE.md
-                      Step-by-step technician guide with screenshots.
-                      Also served live at GET /help.
+                      Build, install, and step-by-step technician guide
+                      with screenshots, button flow included. Also
+                      served live at GET /help.
 evidence/             Saved transcripts from demo.sh runs, plus the
                       real-hardware logs in "Evidence of a successful
                       run" below.
