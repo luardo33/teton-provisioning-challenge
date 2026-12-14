@@ -292,10 +292,17 @@ sudo apt install ./teton-provisioning_1.0.0_all.deb
 This installs the exact same `systemd/teton-provisioning.service`
 unchanged (its `WorkingDirectory`/`ExecStart` placeholder already
 matches where the package puts the code), plus
-`/etc/teton-provisioning.env`, which you still edit the same way as
-above. Removing it is a single command, and a plain `remove` keeps your
-edited `/etc/teton-provisioning.env`; only `purge` deletes it along with
-the provisioned marker:
+`/etc/teton-provisioning.env`. Unlike the manual `cp` steps above, the
+package's `postinst` tries to set `TETON_WIFI_INTERFACE` for you: if
+the device has exactly one Wi-Fi radio, it detects it with `nmcli` and
+writes it into `/etc/teton-provisioning.env` automatically, so a
+facilities technician (the PDF's own "non-developer" persona) never has
+to run `nmcli device status` and edit a config file by hand. If the
+device has zero or more than one Wi-Fi radio, or you already edited the
+file yourself, it leaves it alone and prints the same manual
+instructions as before. Removing it is a single command, and a plain
+`remove` keeps your edited `/etc/teton-provisioning.env`; only `purge`
+deletes it along with the provisioned marker:
 
 ```bash
 sudo apt remove teton-provisioning    # keeps /etc/teton-provisioning.env

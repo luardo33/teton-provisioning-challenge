@@ -613,3 +613,45 @@ before giving up) rather than genuinely stuck, or that the nmcli
 timeout fix above is what was actually needed. Confirm on real
 hardware: submit credentials, wait the full 40 seconds, and check
 `systemctl status` actually goes `inactive (dead)`.
+
+Confirmed the next morning, with a clear head: `sudo
+TETON_WIFI_INTERFACE=wlo1 TETON_SIMULATE=0 python3 app.py`, a real
+join to the actual facility network, start to finish, with no manual
+intervention. The log showed `Cleared stale DHCP lease database for
+wlo1` (last night's lease fix firing correctly), credentials decrypted
+and accepted, `Connected to target network` six seconds later, and
+`Provisioning service stopped`, with the shell landing back at a
+prompt on its own. All three of last night's fixes confirmed working
+together in one real run.
+
+## Auto-detecting the Wi-Fi interface, so a technician never edits a config file
+
+Raised by a direct question worth recording: if
+`TETON_WIFI_INTERFACE` has to be hand-edited into
+`/etc/teton-provisioning.env`, who actually does that on a real
+device, given the PDF's own constraint that the flow has to be usable
+by a non-developer facilities technician? Hand-editing a config file on
+a Linux box is exactly the kind of step that constraint rules out.
+
+`scripts/build_deb.sh`'s `postinst` now tries to do this for the
+technician, best-effort: if the device has exactly one Wi-Fi radio
+(the common case), it reads it with `nmcli -t -f DEVICE,TYPE device
+status`, filters for `TYPE=wifi`, and writes it into
+`TETON_WIFI_INTERFACE` automatically, but only if that line still has
+this package's own untouched `wlan0` placeholder, so a value someone
+already customized, or a second postinst run on a package upgrade, is
+never silently overwritten. If nmcli reports zero or more than one
+Wi-Fi device, it is genuinely ambiguous which one to pick, so it leaves
+the file alone and prints the same manual instructions as before this
+existed. A production BSP image would instead bake the right interface
+name in at build time rather than guess at install time; see
+`docs/ARCHITECTURE.md` section 6.
+
+`postinst` reads its target path from `TETON_ENV_FILE`, defaulting to
+the real `/etc/teton-provisioning.env`, the same test-seam pattern
+`provisioning_session.py` already uses for its provisioned marker
+path, so `tests/test_build_deb_script.py` can run the real extracted
+`postinst` script against a throwaway file and a fake `nmcli` on
+`PATH`, with no root and no real Wi-Fi hardware needed, covering all
+four cases: exactly one radio, two radios, zero radios, and an
+already-customized value.

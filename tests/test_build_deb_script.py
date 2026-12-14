@@ -88,6 +88,103 @@ def built_deb_path():
         os.remove(deb_path)
 
 
+@pytest.fixture
+def extracted_postinst(built_deb_path, tmp_path):
+    """Extracts postinst from the real built package (dpkg-deb
+    --control needs no root, unlike an actual install) so its
+    auto-detection logic can be run directly against a throwaway env
+    file and a fake nmcli on PATH, without touching the real
+    /etc/teton-provisioning.env or needing a real Wi-Fi radio."""
+    ctrl_dir = tmp_path / "ctrl"
+    subprocess.run(["dpkg-deb", "--control", built_deb_path, str(ctrl_dir)], check=True)
+    postinst = ctrl_dir / "postinst"
+    assert postinst.is_file()
+    return postinst
+
+
+def _run_postinst(postinst_path, env_file, fake_devices, bin_dir):
+    """fake_devices is a list of "DEVICE:TYPE" lines the fake nmcli
+    should print, one per nmcli-reported device, e.g. ["wlo1:wifi",
+    "eth0:ethernet"]. Built as one real `echo` per line rather than a
+    single multi-line string, since printf/echo do not reliably expand
+    an embedded literal "\\n" the same way across shells."""
+    nmcli_path = bin_dir / "nmcli"
+    echo_lines = "\n".join(f'echo "{line}"' for line in fake_devices)
+    nmcli_path.write_text(f"#!/bin/sh\n{echo_lines}\n")
+    nmcli_path.chmod(0o755)
+    result = subprocess.run(
+        ["sh", str(postinst_path)],
+        env={**os.environ, "TETON_ENV_FILE": str(env_file), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
+
+
+def _read_interface(env_file) -> str:
+    for line in env_file.read_text().splitlines():
+        if line.startswith("TETON_WIFI_INTERFACE="):
+            return line.split("=", 1)[1]
+    raise AssertionError("TETON_WIFI_INTERFACE not found in env file")
+
+
+def test_postinst_auto_detects_a_single_wifi_interface(extracted_postinst, tmp_path):
+    """The common real-hardware case: exactly one Wi-Fi radio. Caught
+    on real hardware that a facilities technician, the PDF's own
+    "non-developer" persona, cannot be expected to run `nmcli device
+    status` and hand-edit a config file themselves."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    result = _run_postinst(extracted_postinst, env_file, ["wlo1:wifi", "eth0:ethernet"], bin_dir)
+
+    assert _read_interface(env_file) == "wlo1"
+    assert "Detected a single Wi-Fi interface (wlo1)" in result.stdout
+
+
+def test_postinst_leaves_the_placeholder_if_two_wifi_radios_are_found(extracted_postinst, tmp_path):
+    """Two radios is genuinely ambiguous; guessing wrong would be worse
+    than making the technician pick, so this must fall through to the
+    manual instructions unchanged."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    result = _run_postinst(extracted_postinst, env_file, ["wlan0:wifi", "wlan1:wifi"], bin_dir)
+
+    assert _read_interface(env_file) == "wlan0"
+    assert "Before starting it, edit" in result.stdout
+
+
+def test_postinst_leaves_the_placeholder_if_no_wifi_radio_is_found(extracted_postinst, tmp_path):
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    result = _run_postinst(extracted_postinst, env_file, ["eth0:ethernet"], bin_dir)
+
+    assert _read_interface(env_file) == "wlan0"
+    assert "Before starting it, edit" in result.stdout
+
+
+def test_postinst_never_overwrites_an_already_customized_interface(extracted_postinst, tmp_path):
+    """Guards against a second postinst run (e.g. on package upgrade)
+    silently clobbering a value a technician already set by hand."""
+    env_file = tmp_path / "teton-provisioning.env"
+    env_file.write_text("TETON_WIFI_INTERFACE=wlp3s0\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    _run_postinst(extracted_postinst, env_file, ["wlo1:wifi"], bin_dir)
+
+    assert _read_interface(env_file) == "wlp3s0"
+
+
 def test_built_package_contains_the_expected_files(built_deb_path):
     result = subprocess.run(
         ["dpkg-deb", "--contents", built_deb_path], capture_output=True, text=True, check=True

@@ -108,21 +108,72 @@ cat > "$PKGROOT/DEBIAN/postinst" <<'EOF'
 # chroot, most containers) usually is not, and a hard failure here
 # would abort the whole package install over something cosmetic.
 set -e
+
+# TETON_ENV_FILE lets a test point this at a throwaway file instead of
+# the real /etc path, the same seam provisioning_session.py already
+# uses (TETON_PROVISIONED_MARKER) for the same reason: a test must
+# never write to real system paths. A real install never sets this, so
+# it defaults to the actual file this package ships.
+ENV_FILE="${TETON_ENV_FILE:-/etc/teton-provisioning.env}"
+
 if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
     systemctl daemon-reload || true
 fi
-cat <<'MSG'
+
+# Best-effort auto-detection of the real Wi-Fi interface name, so a
+# facilities technician installing this on a device with exactly one
+# Wi-Fi radio, the common case, does not have to run `nmcli device
+# status` and hand-edit the env file, something the PDF's own "usable
+# by a non-developer" constraint says cannot be assumed of them.
+#
+# Deliberately conservative on both sides:
+#   - only touches the file if TETON_WIFI_INTERFACE still has this
+#     package's own untouched "wlan0" placeholder, so a value someone
+#     already customized, or a second postinst run on upgrade, is
+#     never silently overwritten;
+#   - only acts if nmcli reports exactly one Wi-Fi device. Zero means
+#     no Wi-Fi hardware was found, nothing to pick; two or more is
+#     genuinely ambiguous. A production BSP image would instead bake
+#     the right name in at build time rather than guess, see
+#     docs/ARCHITECTURE.md section 6.
+# Either of those falls through to the manual instructions below,
+# exactly like before this existed.
+DETECTED_IFACE=""
+if [ -f "$ENV_FILE" ] && grep -q '^TETON_WIFI_INTERFACE=wlan0$' "$ENV_FILE" && command -v nmcli >/dev/null 2>&1; then
+    WIFI_IFACES="$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2 == "wifi" { print $1 }')"
+    WIFI_IFACE_COUNT="$(printf '%s\n' "$WIFI_IFACES" | grep -c . || true)"
+    if [ "$WIFI_IFACE_COUNT" -eq 1 ]; then
+        DETECTED_IFACE="$WIFI_IFACES"
+        sed -i "s/^TETON_WIFI_INTERFACE=wlan0\$/TETON_WIFI_INTERFACE=$DETECTED_IFACE/" "$ENV_FILE"
+    fi
+fi
+
+if [ -n "$DETECTED_IFACE" ]; then
+    cat <<MSG
 teton-provisioning installed.
 
-Before starting it, edit /etc/teton-provisioning.env and set
-TETON_WIFI_INTERFACE to this device's real Wi-Fi interface name
-(see README.md's "Find your Wi-Fi interface name"). Then:
+Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
+TETON_WIFI_INTERFACE to it automatically in $ENV_FILE. Start it with:
 
   sudo systemctl enable --now teton-provisioning.service
 
 The service only activates it if this device is not already
 provisioned; see README.md and docs/ARCHITECTURE.md.
 MSG
+else
+    cat <<MSG
+teton-provisioning installed.
+
+Before starting it, edit $ENV_FILE and set TETON_WIFI_INTERFACE to
+this device's real Wi-Fi interface name (see README.md's "Find your
+Wi-Fi interface name"). Then:
+
+  sudo systemctl enable --now teton-provisioning.service
+
+The service only activates it if this device is not already
+provisioned; see README.md and docs/ARCHITECTURE.md.
+MSG
+fi
 EOF
 chmod 755 "$PKGROOT/DEBIAN/postinst"
 
