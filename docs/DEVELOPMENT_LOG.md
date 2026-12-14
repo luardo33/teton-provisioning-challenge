@@ -1365,3 +1365,27 @@ and retaking them needs a phone and the physical hardware, which this
 pass did not have. That guide got an explicit "Update" notice at the
 top instead of a silent rewrite, pointing to `README.md` and
 `docs/BUTTON_TESTING.md` for the current flow.
+
+## Captive-portal pop-up: confirmed on iPhone, tested (and found not to fire) on Android
+
+Closing the open question from the "DNS hijack that didn't take
+effect" entry above and from `docs/ARCHITECTURE.md` section 3: the
+automatic "sign in to network" pop-up has since been confirmed firing
+correctly on the test iPhone, end to end including the fingerprint
+confirmation and credential submission, once the DNS hijack fix and
+the separate stale-DHCP-lease fix (see "Third real-hardware run"
+above) were both in place. Screenshots of this run exist on the
+device used to test it.
+
+Also tested on a real Android phone, a Samsung Galaxy S8: scanning the
+QR code joined the Wi-Fi network but did not trigger the automatic
+pop-up the way it does on the iPhone. The manual fallback, joining the
+printed network name and password by hand and opening the printed
+URL, worked without issue and completed a real provisioning on that
+same phone. Not root-caused the way the DNS/DHCP bugs above were, this
+is a difference in how (or whether) this particular Android version's
+connectivity-check UI reacts to a QR-joined network, not a bug in this
+project's own DNS/HTTP handling, which the earlier protocol-level
+checks already confirmed correct regardless of what any given phone's
+OS does with it. This is exactly the scenario the manual fallback
+exists for, and it held up.

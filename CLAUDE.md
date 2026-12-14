@@ -26,17 +26,17 @@ application-layer encryption on top of WPA2. Full design rationale is in
   confirmed end to end on a real Ubuntu laptop. See
   `docs/DEVELOPMENT_LOG.md` for every bug that was found getting there
   and how each was fixed.
-- Two items are not fully closed, read the relevant `docs/DEVELOPMENT_LOG.md`
-  entry before touching either:
-  - The `nmcli ... Secrets were required, but not provided` race on the
-    target-network join. Mitigated with a deliberate backoff
-    (`TARGET_RETRY_BACKOFF_S` in `device/network_manager.py`) before the
-    existing retry, not a confirmed root-cause fix. Do not remove or
-    shorten that backoff without re-testing on real hardware.
-  - The automatic captive-portal pop-up on a real phone. DNS hijack and
-    the per-OS HTTP probe responses are confirmed on real hardware; the
-    actual OS pop-up itself is not, on any phone tested so far. See
-    `docs/ARCHITECTURE.md` section 3.
+- One item is not fully closed, read the `docs/DEVELOPMENT_LOG.md` entry
+  before touching it: the `nmcli ... Secrets were required, but not
+  provided` race on the target-network join. Mitigated with a
+  deliberate backoff (`TARGET_RETRY_BACKOFF_S` in
+  `device/network_manager.py`) before the existing retry, not a
+  confirmed root-cause fix. Do not remove or shorten that backoff
+  without re-testing on real hardware.
+- The automatic captive-portal pop-up is confirmed working end to end
+  on a real iPhone. A real Android phone (Samsung Galaxy S8) did not
+  auto-pop-up after the QR scan, but completed a real provisioning
+  through the manual fallback. See `docs/ARCHITECTURE.md` section 3.
 - `systemd/teton-provisioning.service` and `scripts/build_deb.sh`: unit
   syntax verified (`systemd-analyze verify`), install/remove/purge cycle
   tested for real with `dpkg`/`apt` (`tests/test_build_deb_script.py`),
@@ -56,9 +56,16 @@ pip install --break-system-packages -r requirements.txt
 # Tests only:
 python3 -m pytest tests/ -v
 
-# Real device run (needs real hardware, see README.md):
-# app.py generates its own TLS cert on every run, no separate step needed.
+# Manual device run, demo/dev only, no button gate (needs real hardware,
+# see README.md). app.py generates its own TLS cert on every run, no
+# separate step needed.
 sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<iface> python3 app.py
+
+# The real-hardware path instead runs device/button_listener.py under
+# systemd/teton-provisioning.service (see README.md's "Installing as a
+# systemd service" section): a 3-6s button hold opens the AP, 6+ seconds
+# factory-resets. There is no PIN anymore; the button hold is what
+# proves physical presence (docs/ARCHITECTURE.md section 6 item 8).
 ```
 
 ## Conventions
@@ -115,6 +122,8 @@ of how it looks:
 
 ## Known gaps, intentionally left for later
 
+- The setup button is a held keyboard key (evdev), not a real GPIO
+  button; see `device/button_listener.py` and `docs/BUTTON_TESTING.md`.
 - No fleet-level audit/reporting (status callback to Smith). Scaling
   notes are in `docs/ARCHITECTURE.md` section 6; don't build this
   speculatively until it's actually needed.

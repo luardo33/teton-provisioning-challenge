@@ -207,21 +207,30 @@ confirmed on real hardware, not just in a unit test.
 
 The per-OS probe HTTP responses are verified at the protocol level
 (`curl` and a headless-browser screenshot) and port 80 was confirmed
-bound on real hardware. What is still not fully confirmed is the
-automatic pop-up on every real phone's screen. On the iPhone used for
-testing, joining via the QR code and the DNS hijack being broken meant
-the pop-up never appeared and manual navigation to the captive URL
-timed out instead of returning a page, which is what led to the fix
-above. Separately, Apple's own developer forums document that joining
-a network via the Camera QR flow specifically (rather than picking the
-SSID by hand in Settings) is less likely to trigger Captive Network
-Assistant automatically on current iOS, and that iOS has tightened CNA
-behavior release over release in ways not fully controllable from the
-device side. This is exactly why the manual fallback (printed network
-name/password and URL) was kept rather than replaced: the automatic
-path is a convenience layered on top of a flow that still works
-completely without it, and the fingerprint/PIN confirmation flow over
-HTTPS has itself been confirmed working end to end on a real iPhone.
+bound on real hardware. The automatic pop-up itself went through two
+real-hardware rounds. On the first, with the iPhone used for testing,
+the DNS hijack being broken (see above) meant the pop-up never
+appeared and manual navigation to the captive URL timed out instead of
+returning a page, which is what led to the DNS fix above. On a later
+run, after a second, separate bug (a stale DHCP lease, see
+`docs/DEVELOPMENT_LOG.md`) was also fixed, the automatic "sign in to
+network" pop-up fired correctly on that same iPhone, confirmed end to
+end including the fingerprint confirmation and credential submission.
+Separately tested on an Android phone (Samsung Galaxy S8): the
+automatic pop-up did not trigger there after scanning the QR code, but
+the manual fallback (joining the printed network name/password by hand
+and opening the printed URL) worked and completed a real provisioning.
+Apple's own developer forums document that joining a network via the
+Camera QR flow specifically (rather than picking the SSID by hand in
+Settings) is less likely to trigger Captive Network Assistant
+automatically on current iOS, and that iOS has tightened CNA behavior
+release over release in ways not fully controllable from the device
+side; something similar plausibly explains the Android result, though
+that is not confirmed the way the iOS behavior is. This is exactly why
+the manual fallback was kept rather than removed: on at least one real
+phone (the Galaxy S8 above) it is the only path that worked, and the
+fingerprint confirmation flow over HTTPS has itself been confirmed
+working end to end on both devices either way.
 
 ### Authenticating the configurator, not just the device
 
@@ -351,11 +360,13 @@ default). Concretely, this means:
   this sandbox: the captive-portal DNS hijack and HTTP probe responses
   (see section 3's captive-portal subsection). `dig` against the setup
   AP's own dnsmasq, on a real Ubuntu 26.04 LTS laptop, now resolves
-  correctly, and port 80 was confirmed bound on that same hardware.
-  What is still not confirmed, on any real phone tested so far, is the
-  automatic "sign in to network" pop-up itself; section 3 explains why
-  that is a separate claim from the DNS/HTTP-level fix, and why the
-  manual fallback was kept rather than removed.
+  correctly, and port 80 was confirmed bound on that same hardware. The
+  automatic "sign in to network" pop-up itself is confirmed working end
+  to end on a real iPhone; a real Android phone (Samsung Galaxy S8)
+  did not auto-pop-up after the QR scan, but completed a real
+  provisioning through the manual fallback instead. Section 3 has the
+  full story on both and why the manual fallback was kept rather than
+  removed.
 
 On real Ubuntu hardware with `TETON_SIMULATE=0`, the exact same code path
 runs, calling real `nmcli` commands. See `README.md` for the hardware

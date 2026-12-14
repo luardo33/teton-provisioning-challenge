@@ -377,11 +377,12 @@ same code, pick whichever you prefer.
 
 **With a phone:** scan the QR code. It should join the network and, best
 effort, open a "Sign in to network" page on its own within a few
-seconds; this is confirmed working on iPhone (see "Evidence of a
-successful run" below), not yet confirmed on Android, see
-`docs/ARCHITECTURE.md`'s captive-portal section for the per-OS caveats.
-If the pop-up does not appear, manually join the printed network
-name/password and open the printed URL instead. Either way, confirm
+seconds; confirmed working end to end on iPhone, and tested on a
+Samsung Galaxy S8 where it did not fire but the manual fallback below
+did, see `docs/ARCHITECTURE.md`'s captive-portal section for the
+per-OS caveats. If the pop-up does not appear, manually join the
+printed network name/password and open the printed URL instead. Either
+way, confirm
 the fingerprint shown matches the one printed on the device before
 going further: this is the check that defeats a rogue device
 impersonating the real one, see `docs/ARCHITECTURE.md` section 3. Then
