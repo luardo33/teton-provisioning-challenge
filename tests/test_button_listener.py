@@ -112,6 +112,44 @@ def test_button_key_code_matches_evdev_key_f12_when_evdev_is_installed():
     assert button_listener.BUTTON_KEY_CODE == evdev.ecodes.KEY_F12
 
 
+# -- _pick_preferred_device: breaks a tie between several input
+# devices that all report the button's key code, found necessary on
+# real hardware where a touchpad vendor's auxiliary HID "keyboard"
+# interface declared KEY_F12 without ever emitting it (see
+# docs/DEVELOPMENT_LOG.md). Takes plain stand-ins with just a `.name`
+# attribute, not real evdev.InputDevice objects, so this needs no
+# evdev install and no real hardware either.
+
+
+class _FakeInputDevice:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_pick_preferred_device_prefers_the_known_real_keyboard_name():
+    elan = _FakeInputDevice("ELAN1400:00 04F3:30AD Keyboard")
+    real = _FakeInputDevice("AT Translated Set 2 keyboard")
+
+    assert button_listener._pick_preferred_device([elan, real]) is real
+    assert button_listener._pick_preferred_device([real, elan]) is real
+
+
+def test_pick_preferred_device_falls_back_to_the_first_candidate_when_none_match():
+    """Unchanged from this module's original behavior on a machine
+    with no known false-positive device: the only information
+    available is enumeration order, same as before this fix."""
+    first = _FakeInputDevice("Some Unrecognized Keyboard")
+    second = _FakeInputDevice("Yet Another Device")
+
+    assert button_listener._pick_preferred_device([first, second]) is first
+
+
+def test_pick_preferred_device_handles_a_single_candidate():
+    only = _FakeInputDevice("Whatever This Machine Calls It")
+
+    assert button_listener._pick_preferred_device([only]) is only
+
+
 # -- Orchestrator: tracks the one active attempt (or None) across
 # repeated button presses, now in-process rather than through
 # systemctl against a second, separately-running app.py (see

@@ -55,18 +55,21 @@ it reports a keyboard key (both are EV_KEY codes on an input device),
 which is what makes this stand-in a reasonable proxy for the real
 duration-classification logic, not just a toy.
 
-classify_press(), iter_actions(), and Orchestrator below have no
-dependency on evdev and no dependency on real hardware, so they are
-fully covered by tests/test_button_listener.py without anything
-installed beyond what the rest of this repo already needs.
+classify_press(), iter_actions(), Orchestrator, and
+_pick_preferred_device below have no dependency on evdev and no
+dependency on real hardware, so they are fully covered by
+tests/test_button_listener.py without anything installed beyond what
+the rest of this repo already needs (_pick_preferred_device's tests
+pass plain stand-in objects with just a `.name` attribute, not real
+evdev.InputDevice instances).
 Orchestrator also does not import app.py (Flask, cryptography,
 werkzeug and all) at module load time: _start_attempt() below imports
 it lazily, the first time the button is actually pressed, so this
 always-on process stays light while idle, only paying for that import
-once it is actually needed. Only run()/main(), which actually open a
-real input device, import evdev, and only when called, so importing
-this module (for its testable functions) never requires evdev to be
-installed either.
+once it is actually needed. Only run()/main() and _find_button_device,
+which actually open real input devices, import evdev, and only when
+called, so importing this module (for its testable functions) never
+requires evdev to be installed either.
 """
 
 from __future__ import annotations
@@ -266,21 +269,65 @@ class Orchestrator:
         )
 
 
+# Real-hardware finding, not a guess: a touchpad vendor's auxiliary
+# HID "keyboard" interface, seen on a real test laptop as
+# "ELAN1400:00 04F3:30AD Keyboard", declared KEY_F12 among its
+# capabilities without ever actually emitting it (likely over-
+# declaring the full standard keyboard usage table the way combo
+# touchpad/hotkey chips often do), and enumerated before the real
+# keyboard. A plain first-match scan picked it, and the button never
+# worked until TETON_BUTTON_DEVICE was set by hand. "AT Translated
+# Set 2 keyboard" is the name Linux's legacy i8042/atkbd driver gives
+# a laptop's actual built-in keyboard on virtually every x86 machine,
+# so _pick_preferred_device below prefers a candidate with this exact
+# name over any other candidate, when both report the button's key
+# code. See docs/DEVELOPMENT_LOG.md for the real-hardware session
+# this came from.
+PREFERRED_DEVICE_NAMES = ("AT Translated Set 2 keyboard",)
+
+
+def _pick_preferred_device(candidates):
+    """candidates is a non-empty list of already-matching devices
+    (anything with a `.name` attribute; real use passes
+    evdev.InputDevice objects, tests pass plain stand-ins, since this
+    function never touches evdev itself). Returns the one whose name
+    is in PREFERRED_DEVICE_NAMES if any is, else the first candidate,
+    unchanged from this module's original behavior, so an unfamiliar
+    machine with no known false-positive device falls back to exactly
+    what it did before this fix. TETON_BUTTON_DEVICE remains the
+    escape hatch for a machine this still picks wrong on."""
+    for device in candidates:
+        if device.name in PREFERRED_DEVICE_NAMES:
+            return device
+    return candidates[0]
+
+
 def _find_button_device(key_code: int = BUTTON_KEY_CODE):
-    """Scans every /dev/input/eventN device for one that reports the
-    given key code among its capabilities, so a technician does not
-    have to know or pass the exact device node. Returns None if
-    nothing matches (no keyboard attached, or running as a user without
-    read access to /dev/input)."""
+    """Scans every /dev/input/eventN device for ones that report the
+    given key code among their capabilities, so a technician does not
+    have to know or pass the exact device node, then hands anything
+    that matched to _pick_preferred_device to break a tie between more
+    than one. Returns None if nothing matches (no keyboard attached,
+    or running as a user without read access to /dev/input)."""
     import evdev
 
+    candidates = []
     for path in evdev.list_devices():
         device = evdev.InputDevice(path)
         key_codes = device.capabilities().get(evdev.ecodes.EV_KEY, [])
         if key_code in key_codes:
-            return device
-        device.close()
-    return None
+            candidates.append(device)
+        else:
+            device.close()
+
+    if not candidates:
+        return None
+
+    chosen = _pick_preferred_device(candidates)
+    for device in candidates:
+        if device is not chosen:
+            device.close()
+    return chosen
 
 
 def run(
