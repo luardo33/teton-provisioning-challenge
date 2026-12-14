@@ -735,6 +735,44 @@ Changes that would be needed:
    the fix. The device is left exactly as a never-provisioned one: no
    AP, waiting for the next 3-6s press, same as any other case.
 
+   A second gap, found on real hardware after a successful join: a
+   plain 3-6s press reopened the AP on an already-provisioned device
+   too, with nothing distinguishing it from a never-provisioned one.
+   `master` does not allow this. Its `systemd/teton-provisioning.service`
+   gates the one-shot service on the same marker at boot, so it never
+   even starts again once a device has joined a network (see the
+   README's own reasoning for that: an already-provisioned device has
+   nothing to gain from the AP coming back, only an attack surface).
+   This branch's service is always on to watch the button, so that
+   boot-time gate does not apply, and the single-service merge removed
+   it without replacing it. Fixed the same way, enforced per press
+   instead of per boot: `Orchestrator.open_ap()` now checks the same
+   marker file (`device/button_listener.py`'s `_is_provisioned()`)
+   before starting a new attempt, and does nothing if it is already
+   set. Only `factory_reset()` clears it, so reconfiguring a
+   provisioned device now needs the same two deliberate actions
+   (reset, then open) this branch's design already implies, not one.
+   See `docs/DEVELOPMENT_LOG.md` for this fix and an unrelated
+   test-isolation bug it surfaced along the way.
+
+   This also settles a question worth asking explicitly: should
+   `factory_reset()` itself require more than physical access to the
+   button? Section 3's own threat model already answers this for the
+   AP password and PIN: a person with physical access has exactly the
+   same information a legitimate technician does, and no
+   protocol-level check can tell them apart. The same holds for a
+   local button press. The factory-provisioned-secret-over-mutual-TLS
+   idea floated as future work in section 3 does not actually close
+   this particular gap: mTLS authenticates two parties over a network
+   connection, and a local button press is a GPIO interrupt handled
+   entirely on-device, with no session for a handshake to run over.
+   The future-work idea that does fit is the other one already named
+   in this section: a remote reset authenticated by Smith's fleet API
+   once a device has ever been online, with the local button kept only
+   as the offline fallback it is. Not attempted here, same reason as
+   the rest of this section: real infrastructure, not a quick
+   addition.
+
    Not yet run against a real GPIO button, or even F12 on the actual
    Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
    exactly what has and has not been validated on real hardware so

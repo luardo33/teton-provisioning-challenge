@@ -986,3 +986,96 @@ subprocess-mocking button tests removed, replaced by five
 Still not re-run against the real F12/Ubuntu-laptop hardware past this
 point; that is the next step, now against the merged single-unit
 package. `master`'s PIN-based flow is untouched by any of this.
+
+## A device stayed reconfigurable after provisioning, and a latent test-isolation bug it surfaced
+
+Real hardware confirmed the merged single-service design worked end to
+end: a 3-6s press opened a real AP, a phone paired, submitted
+credentials for a real facility network (`Bunkeren`), and the device
+joined it, wrote its provisioned marker, and shut the attempt down
+cleanly.
+
+That success raised the next question: what happens if the button is
+pressed again on an already-provisioned device? Reading the code gave
+an uncomfortable answer. Nothing in `app.start_attempt()`,
+`ProvisioningSession.start()`, or `Orchestrator.open_ap()` ever checked
+the provisioned marker. A plain 3-6s press reopened the AP
+unconditionally, provisioned or not, and let anyone repeat the pairing
+flow and repoint the device at a different network.
+
+This is not how `master` behaves. `master`'s README is explicit about
+why: "a device that already joined a network has nothing to gain from
+the setup AP coming back... and offering it as an attack surface."
+`master` enforces that with `systemd/teton-provisioning.service`'s
+boot-time condition on the same marker file, so the one-shot service
+never even starts again once it is set. This branch's service is
+always on, specifically to watch the button at all times, so that
+boot-time gate does not apply to it, and the single-service merge
+removed it without putting anything back in its place. The gap was a
+direct, unintended side effect of that refactor, not a design choice.
+
+Fixed by giving `Orchestrator.open_ap()` the same check `master` makes
+at boot, enforced per press instead: a new `_is_provisioned()`
+(`device/button_listener.py`) reads the same marker file
+`ProvisioningSession.factory_reset()` already clears, and `open_ap()`
+does nothing at all if it is set, after first checking for a running
+attempt (so a legitimate in-progress pairing is never cut short by
+this). The only way back into a state where a 3-6s press does
+anything is `factory_reset()`, unchanged from before. Also updated two
+comments in `device/provisioning_session.py` that still described the
+systemd condition as the only consumer of this marker, now stale on
+this branch.
+
+Six new tests in `tests/test_button_listener.py` cover this: blocked
+while provisioned, still extends a running attempt even if the marker
+happens to be set, and working again once the marker is gone, tying
+`open_ap()`'s gate directly to `factory_reset()`'s own effect rather
+than mocking either one.
+
+**A second, unrelated bug those tests found in the test suite itself,
+not in the device code.** The first two ran fine alone but failed only
+when the full suite ran together, always landing on the real,
+unmonkeypatched default marker path instead of the test's own
+`tmp_path`. Root cause: `tests/test_build_deb_script.py`'s packaged-
+install test (`test_a_packaged_install_can_actually_serve_its_own_pages`)
+deliberately pops `provisioning_session` out of `sys.modules` so it can
+force a fresh import of the actually-installed copy, rather than the
+dev-tree copy already cached by earlier tests. That pop is correct and
+deliberate for what that test needs. Its side effect, never noticed
+before because nothing had tried this: `tests/conftest.py`'s own
+autouse fixture had imported `provisioning_session` once, at its own
+top level, and kept patching that same object for the rest of the
+suite. After the pop-and-reimport, every later `import
+provisioning_session` elsewhere, including `button_listener.py`'s own
+lazy ones, picked up the new module object, while the fixture went on
+quietly patching the old, now-disconnected one. The fixture had been
+protecting the real filesystem path by accident for every test written
+so far, only because none of them had ever exercised a lazy,
+call-time `import provisioning_session` against the real marker file
+the way `_is_provisioned()` now does. Fixed by moving the import
+inside the fixture function, so it resolves against whatever is
+currently live in `sys.modules` on every test, not a reference frozen
+at conftest load time. The three new tests do the same, importing
+`provisioning_session` locally rather than at this test file's own top
+level. 234 tests passing, confirmed order-independent by running the
+suite with `test_button_listener.py` and `test_build_deb_script.py` in
+both orders and with the full suite reversed.
+
+A related question, asked directly rather than found by testing:
+should `factory_reset()` itself require more than physical access to
+the button, so reconfiguring a provisioned device needs something
+stronger than anyone who can hold it for six seconds? The project's
+own threat model (`docs/ARCHITECTURE.md` section 3) already answers
+this for the AP password and PIN: a person with physical access to the
+device has exactly the same information a legitimate technician does,
+and no protocol-level check can tell them apart. The same holds for a
+local button press. A factory-provisioned secret checked over mutual
+TLS, floated as future work in that same section, does not actually
+apply here: mTLS authenticates two parties talking over a network
+connection, and a local button press is a GPIO interrupt handled
+entirely on-device, with no network session for a handshake to run
+over. The future-work idea that does fit is the other one already
+named, a remote reset authenticated by Smith's fleet API once a device
+has ever been online, with the local button kept only as the offline
+fallback it is. Not attempted here, for the same reason it was already
+future work and not current scope.
