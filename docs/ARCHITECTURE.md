@@ -773,6 +773,25 @@ Changes that would be needed:
    the rest of this section: real infrastructure, not a quick
    addition.
 
+   A third finding, specific to the keyboard stand-in rather than the
+   button logic itself: on the real test laptop, a touchpad vendor's
+   auxiliary HID "keyboard" interface declared the button's key code
+   among its capabilities without ever actually emitting it, and
+   enumerated before the real keyboard, so the original first-match
+   device scan (`device/button_listener.py`'s `_find_button_device`)
+   picked the wrong one and the button silently did nothing until
+   `TETON_BUTTON_DEVICE` was set by hand. Fixed with
+   `_pick_preferred_device`, which prefers a candidate named "AT
+   Translated Set 2 keyboard" (the name Linux's legacy i8042/atkbd
+   driver gives a real built-in keyboard on most x86 machines) over
+   any other candidate reporting the same key code, falling back to
+   the original first-match behavior when no candidate has that name.
+   A targeted fix for a known class of false positive, not a
+   guarantee for every machine; `TETON_BUTTON_DEVICE` remains the
+   override for one it still picks wrong on. See
+   `docs/DEVELOPMENT_LOG.md` for the real-hardware session this came
+   from.
+
    Not yet run against a real GPIO button, or even F12 on the actual
    Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
    exactly what has and has not been validated on real hardware so

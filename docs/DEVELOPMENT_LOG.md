@@ -1079,3 +1079,57 @@ named, a remote reset authenticated by Smith's fleet API once a device
 has ever been online, with the local button kept only as the offline
 fallback it is. Not attempted here, for the same reason it was already
 future work and not current scope.
+
+## Automating the button-device workaround (task tracked earlier this session)
+
+Reinstalling the package to pick up the fix above (`sudo apt purge`
+then a fresh install) wiped the manual `TETON_BUTTON_DEVICE` override
+applied earlier the same day. `/etc/teton-provisioning.env` is a dpkg
+conffile, and a purge removes conffiles entirely; the fresh install
+put back the unmodified template. The service came back up listening
+on `/dev/input/event6` (`ELAN1400:00 04F3:30AD Keyboard`) again, and a
+3-6s press produced no log output at all, same symptom as the first
+time this was found.
+
+This was tracked at the time as the one piece of this session's
+real-hardware findings deliberately left as a manual workaround rather
+than a code fix, specifically so it would not need reapplying by hand
+on every reinstall. Fixed now: `device/button_listener.py`'s
+`_find_button_device` used to return the first `/dev/input/eventN`
+device whose capabilities included the button's key code. The ELAN
+device is a touchpad vendor's auxiliary HID interface that apparently
+declares the full standard keyboard usage table (a common pattern for
+combo touchpad/hotkey chips) without physically having most of those
+keys, and it enumerated before the real keyboard,
+`/dev/input/event3` ("AT Translated Set 2 keyboard", the name Linux's
+legacy i8042/atkbd driver gives a laptop's actual built-in keyboard on
+virtually every x86 machine). First-match picked the declaring-but-
+not-emitting device every time.
+
+New `_pick_preferred_device(candidates)` breaks the tie: given every
+device that reported the key code, it prefers one named "AT
+Translated Set 2 keyboard" if any is, else falls back to the first
+candidate, unchanged from the original behavior. `_find_button_device`
+now collects all matching devices instead of returning on the first
+one, hands them to `_pick_preferred_device`, and closes the file
+handles of whichever it did not choose.
+
+Deliberately not oversold as a universal fix. It resolves the exact
+false positive found on this laptop, and should resolve the same
+class of problem on most ordinary x86 laptops, since "AT Translated
+Set 2 keyboard" is a very common name for the real one. It is not a
+guarantee for hardware that names things differently;
+`TETON_BUTTON_DEVICE` stays as the override for that case, and is the
+only option at all for the real production hardware, which uses an
+actual GPIO button through `gpio-keys` rather than a keyboard, where
+this kind of enumeration ambiguity does not arise in the first place.
+
+Three new tests in `tests/test_button_listener.py` cover
+`_pick_preferred_device` directly, using a plain stand-in object with
+just a `.name` attribute rather than a real `evdev.InputDevice`, so
+they need no evdev install and no real hardware: prefers the known
+real-keyboard name regardless of which position it is in the
+candidate list, falls back to the first candidate when nothing
+matches, and handles a single candidate. 237 tests passing.
+Not yet re-verified on the real laptop past this point; that is the
+next step.
