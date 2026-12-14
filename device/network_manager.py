@@ -98,10 +98,12 @@ DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 # without a lease it has no IP in the AP's subnet and no route to this
 # device's HTTP server, so it cannot reach /api/pair or /api/provision at
 # all. This is enforcement at the DHCP layer, not the application layer:
-# it closes the "which of two connected phones does a physical-button
-# confirmation apply to" ambiguity by making sure there is never more
-# than one actual candidate. See docs/ARCHITECTURE.md for why this is a
-# different, complementary fix to the PIN, not a replacement for it.
+# it closes the "which of two connected phones does this attempt's
+# credentials apply to" ambiguity by making sure there is never more
+# than one actual candidate on the AP at all, regardless of whatever
+# else (a PIN on master, physical button access on
+# feature/button-instead-of-pin) is also checked before credentials
+# are accepted. See docs/ARCHITECTURE.md.
 DHCP_SINGLE_CLIENT_FILE = "10-teton-single-client.conf"
 
 # NetworkManager's shared-mode dnsmasq helper persists its DHCP lease

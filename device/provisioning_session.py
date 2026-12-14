@@ -30,7 +30,6 @@ import enum
 import logging
 import os
 import secrets
-import string
 import threading
 import time
 import uuid
@@ -97,19 +96,6 @@ def _generate_ap_password(length: int = 12) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
-def _generate_pin(length: int = 6) -> str:
-    """A short numeric PIN, generated fresh per session and never served
-    by any HTTP endpoint outside simulate mode (see app.py's
-    /api/debug/pin). It exists only to be read off the device's own
-    screen/terminal, the same place as the AP password and fingerprint,
-    so that submitting valid credentials to /api/provision requires
-    having actually seen the device, not just having its public key
-    (which GET /api/pair hands out to anyone on the setup AP, by
-    design). See docs/ARCHITECTURE.md for what this does and does not
-    protect against."""
-    return "".join(secrets.choice(string.digits) for _ in range(length))
-
-
 @dataclass
 class ProvisioningSession:
     interface: str
@@ -120,7 +106,6 @@ class ProvisioningSession:
     state: State = field(default=State.IDLE, init=False)
     _keypair: crypto.KeyPair = field(init=False)
     _ap_password: str = field(init=False)
-    _pin: str = field(init=False)
     _ap_ssid: Optional[str] = field(default=None, init=False)
     _session_key: Optional[bytes] = field(default=None, init=False)
     _error: Optional[str] = field(default=None, init=False)
@@ -135,16 +120,7 @@ class ProvisioningSession:
     def __post_init__(self):
         self._keypair = crypto.KeyPair.generate()
         self._ap_password = _generate_ap_password()
-        self._pin = _generate_pin()
         self._nm = NetworkManager(simulate=self.simulate)
-
-    def pin_for_testing(self) -> str:
-        """Only for the automated demo/test harness, which has no human
-        to read the PIN off the device screen (see app.py's
-        /api/debug/pin route, itself disabled outside simulate mode).
-        A real technician run must never call this or expose it over
-        the network; the PIN's entire value is that it never does."""
-        return self._pin
 
     # -- lifecycle --------------------------------------------------------
 
@@ -199,7 +175,6 @@ class ProvisioningSession:
             server_url=f"https://{ap_ip}:{self.ap_port}",
             pubkey_b64=self._keypair.public_bytes_b64(),
             pubkey_fingerprint=self._keypair.fingerprint(),
-            pin=self._pin,
         )
         self.state = State.WAITING_FOR_CREDENTIALS
         logger.info("Session %s ready, waiting for configurator", self.device_id)
@@ -231,25 +206,30 @@ class ProvisioningSession:
             "pubkey_fp": self._keypair.fingerprint(),
         }
 
-    def receive_credentials(self, configurator_pubkey_b64: str, envelope: dict, pin: str) -> dict:
+    def receive_credentials(self, configurator_pubkey_b64: str, envelope: dict) -> dict:
         """Handle the POST /provision body.
 
         envelope is {"nonce": ..., "ciphertext": ...} produced by the
         configurator using the session key derived from
         (configurator_private_key, our_public_key).
 
-        pin must match the one shown on the device's own screen (see
-        _generate_pin). Checked first, before touching any crypto:
-        GET /api/pair hands the device's public key to anyone on the
-        setup AP, so knowing the key proves nothing about having seen
-        the device. The PIN is the one piece of this exchange that
-        never travels over any network call, so requiring it closes
-        off a purely remote attacker who never had physical access to
-        the device, the same person this password-visible-on-screen
-        design otherwise cannot distinguish from a real technician. It
-        does not, and cannot, stop someone who can see the screen
-        itself: they read the same PIN a real technician would. See
-        docs/ARCHITECTURE.md for that distinction in full.
+        No PIN is checked here on this branch. master's PIN existed to
+        prove the configurator had physical access to the device: GET
+        /api/pair hands the device's public key to anyone on the setup
+        AP, so knowing the key proves nothing about having seen the
+        device, and the PIN, read off the device's own screen, closed
+        that gap for a purely remote attacker. On this branch, the
+        setup AP itself cannot exist in the first place without someone
+        physically holding Orchestrator's button for 3-6s (see
+        button_listener.py and docs/ARCHITECTURE.md section 3): nobody
+        remote can ever reach this AP, let alone this endpoint, without
+        a person at the device having opened it first. The PIN would be
+        proving the same thing a second time, so it was removed rather
+        than kept redundant. The fingerprint confirmation step (GET
+        /api/pair, checked by the configurator before submitting
+        anything) stays: it guards against a different thing, a rogue
+        device impersonating the real one, which physical access to a
+        button does nothing to rule out.
 
         This returns as soon as the credentials are decrypted, before
         touching the network at all. On real hardware, stopping this
@@ -274,12 +254,6 @@ class ProvisioningSession:
             raise RuntimeError(f"Not expecting credentials in state {self.state}")
 
         self._error = None
-
-        if pin.strip() != self._pin:
-            self._error = "Incorrect PIN. Check the code shown on the device screen."
-            logger.warning("Rejected a provisioning attempt with a wrong PIN")
-            raise ValueError(self._error)
-        logger.info("PIN accepted, decrypting submitted credentials")
 
         peer_pub: X25519PublicKey = crypto.public_key_from_b64(configurator_pubkey_b64)
         self._session_key = crypto.derive_session_key(self._keypair.private_key, peer_pub)
@@ -349,18 +323,15 @@ class ProvisioningSession:
             self.connected_event.set()
         else:
             # Deliberately generic: this message lands in self._error,
-            # which GET /api/status reports with no PIN gating at all
-            # (see receive_credentials's own docstring on why the PIN
-            # check happens before any network I/O, not after). Naming
-            # the real ssid here, as this message used to, would leak
-            # the facility's Wi-Fi network name to anyone who can reach
-            # that endpoint, whether or not they ever passed the PIN
-            # check themselves. The generic wording also avoids telling
-            # an attacker which specific field (ssid, password, or pin)
-            # was wrong, though the per-IP rate limit already makes
-            # brute-forcing any one of them impractical on its own; see
-            # docs/ARCHITECTURE.md's trust-model section.
-            self._error = "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
+            # which GET /api/status reports to anyone who can reach that
+            # endpoint. Naming the real ssid here, as this message used
+            # to, would leak the facility's Wi-Fi network name. The
+            # generic wording also avoids telling an attacker which
+            # specific field (ssid or password) was wrong, though the
+            # per-IP rate limit already makes brute-forcing either one
+            # impractical on its own; see docs/ARCHITECTURE.md's
+            # trust-model section.
+            self._error = "Could not connect with the details provided. Check the network name and password, then try again."
             logger.error("Failed to join target ssid=%s", ssid)
             logger.info("Restarting setup AP %s so the technician can retry", self._ap_ssid)
             self._nm.prestage_captive_dns()

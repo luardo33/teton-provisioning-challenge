@@ -4,12 +4,16 @@ button_listener.py
 Development-only stand-in for a physical GPIO push button, using a held
 keyboard key read through the kernel's raw input layer (evdev), since
 the laptop this runs on for testing has no GPIO header to wire a real
-button to. THIS IS NOT PART OF THE SUBMISSION: the PIN-based flow in
-app.py/provisioning_session.py is what ships and what was validated on
-real hardware (see README.md and evidence/). This module exists on its
-own branch to prove out the button-instead-of-PIN design documented as
-future work in docs/ARCHITECTURE.md section 6, before deciding whether
-it is ever worth replacing the PIN with it for real.
+button to. THIS IS NOT PART OF THE SUBMISSION: the PIN-based flow on
+master is what ships and what was validated on real hardware (see
+README.md and evidence/). This module exists on its own branch to
+prove out the button-instead-of-PIN design documented as future work
+in docs/ARCHITECTURE.md section 6. On this branch, the PIN credential
+check has now actually been removed from app.py/provisioning_session.py
+(see docs/DEVELOPMENT_LOG.md): the button's own physical-presence
+guarantee replaces it here, not just in theory. Whether that is ever
+worth merging into what ships on master is still undecided; this
+branch exists to validate the idea on real hardware first.
 
 This module is now also the device's one always-on entry point
 (systemd/teton-provisioning.service's ExecStart, this branch), not a

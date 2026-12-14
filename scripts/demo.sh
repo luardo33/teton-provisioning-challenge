@@ -55,18 +55,9 @@ sleep 2
 echo "Device server pid=$SERVER_PID"
 echo
 
-# The real technician reads this PIN off the device's own screen; this
-# demo has no human and no screen, so it falls back to the
-# simulate-mode-only GET /api/debug/pin endpoint, which does not exist
-# outside TETON_SIMULATE=1 (see device/app.py). A real device would
-# print it as part of qr_display.render_qr_terminal()'s banner.
-PIN=$(curl -sk https://127.0.0.1:8443/api/debug/pin | python3 -c "import sys,json;print(json.load(sys.stdin)['pin'])")
-echo "Session PIN (debug endpoint, simulate mode only, never used this way on real hardware): $PIN"
-echo
-
 echo "--- Run 1: configurator = Node.js running the real browser app.js logic ---"
 NODE_TLS_REJECT_UNAUTHORIZED=0 node scripts/node_configurator_sim.js \
-    https://127.0.0.1:8443 "HospitalWing-Main" "S3cur3-Demo-Pass!" "$PIN"
+    https://127.0.0.1:8443 "HospitalWing-Main" "S3cur3-Demo-Pass!"
 echo
 
 echo "--- Restarting device for a second clean run ---"
@@ -77,16 +68,11 @@ SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 sleep 2
 
-PIN=$(curl -sk https://127.0.0.1:8443/api/debug/pin | python3 -c "import sys,json;print(json.load(sys.stdin)['pin'])")
-echo "Session PIN (debug endpoint, simulate mode only): $PIN"
-echo
-
 echo "--- Run 2: configurator = Python CLI (configurator_cli.py) ---"
 python3 configurator_cli/configurator_cli.py \
     --url https://127.0.0.1:8443 \
     --ssid "HospitalWing-Main" \
     --wifi-password "S3cur3-Demo-Pass!" \
-    --pin "$PIN" \
     --insecure --yes
 echo
 

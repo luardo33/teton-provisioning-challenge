@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import sys
 import time
@@ -21,10 +22,7 @@ def _configurator_send(session: ProvisioningSession, pairing_pubkey_b64: str, cr
     device_pub = crypto.public_key_from_b64(pairing_pubkey_b64)
     session_key = crypto.derive_session_key(configurator.private_key, device_pub)
     envelope = crypto.encrypt_payload(session_key, creds, associated_data=session.device_id.encode())
-    # The real PIN, same as a real technician would read off the device
-    # screen (see session.pin_for_testing()'s own docstring for why
-    # this accessor exists only for tests like this one).
-    return session.receive_credentials(configurator.public_bytes_b64(), envelope, session.pin_for_testing())
+    return session.receive_credentials(configurator.public_bytes_b64(), envelope)
 
 
 def _wait_for_state(session: ProvisioningSession, target_states, timeout_s: float = 3.0):
@@ -95,20 +93,6 @@ def test_connected_event_stays_unset_after_a_failed_join(monkeypatch):
     assert not session.connected_event.is_set()
 
 
-def test_correct_pin_logs_acceptance_before_decrypting(caplog):
-    """A clear positive confirmation, not just the absence of the
-    rejection warning, so a log read top to bottom shows PIN accepted,
-    then credentials received, then connected, as three distinct,
-    readable stages rather than one being implied by silence."""
-    session = ProvisioningSession(interface="wlan0", simulate=True)
-    pairing = session.start()
-
-    with caplog.at_level("INFO", logger="teton.session"):
-        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "hunter2"})
-
-    assert "PIN accepted" in caplog.text
-
-
 def test_receive_credentials_returns_before_the_network_switch_finishes():
     """Regression test for the frozen-page bug: this used to block inside
     the request handler for the whole network switch, which on real
@@ -143,7 +127,7 @@ def test_garbled_envelope_moves_session_to_failed():
     bad_envelope = {"nonce": "notbase64!!", "ciphertext": "alsobad"}
 
     with pytest.raises(Exception):
-        session.receive_credentials(configurator.public_bytes_b64(), bad_envelope, session.pin_for_testing())
+        session.receive_credentials(configurator.public_bytes_b64(), bad_envelope)
 
     assert session.state == State.FAILED
 
@@ -193,27 +177,6 @@ def test_receive_credentials_trims_whitespace_before_joining(monkeypatch):
     assert seen == {"ssid": "Bunkeren", "password": "hunter2"}
 
 
-def test_receive_credentials_trims_the_submitted_pin():
-    """A stray leading or trailing space on the submitted PIN, easy to
-    pick up via copy-paste, must not be treated as a wrong PIN."""
-    session = ProvisioningSession(interface="wlan0", simulate=True)
-    pairing = session.start()
-
-    configurator = crypto.KeyPair.generate()
-    session_key = crypto.derive_session_key(
-        configurator.private_key, crypto.public_key_from_b64(pairing.pubkey_b64)
-    )
-    envelope = crypto.encrypt_payload(
-        session_key,
-        {"ssid": "Bunkeren", "password": "hunter2"},
-        associated_data=session.device_id.encode(),
-    )
-    padded_pin = f"  {session.pin_for_testing()}  "
-
-    result = session.receive_credentials(configurator.public_bytes_b64(), envelope, padded_pin)
-    assert result == {"status": "connecting"}
-
-
 def test_credentials_encrypted_for_a_different_device_id_are_rejected():
     """The envelope is now bound to device_id as AES-GCM associated data.
     An envelope built for some other device_id must fail to decrypt here,
@@ -231,7 +194,7 @@ def test_credentials_encrypted_for_a_different_device_id_are_rejected():
     )
 
     with pytest.raises(Exception):
-        session.receive_credentials(configurator.public_bytes_b64(), envelope, session.pin_for_testing())
+        session.receive_credentials(configurator.public_bytes_b64(), envelope)
     assert session.state == State.FAILED
 
 
@@ -283,12 +246,11 @@ def test_failed_join_restarts_the_ap_so_the_technician_can_retry(monkeypatch):
 
 
 def test_failed_join_error_never_names_the_real_ssid(monkeypatch):
-    """GET /api/status reports self._error with no PIN gating at all, so
-    anyone who can reach the device's setup AP can read it, whether or
-    not they themselves ever passed the PIN check. Naming the real
-    facility ssid in that message, as it used to, would hand out the
-    network name to someone who was never actually authorized to see
-    it. The message must stay generic about which field was wrong."""
+    """GET /api/status reports self._error to anyone who can reach the
+    device's setup AP. Naming the real facility ssid in that message,
+    as it used to, would hand out the network name to anyone who got
+    that far. The message must stay generic about which field was
+    wrong."""
     session = ProvisioningSession(interface="wlan0", simulate=True)
     pairing = session.start()
     monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
@@ -443,44 +405,32 @@ def test_failed_join_skips_rehijack_if_the_restarted_ap_ip_is_unknown(monkeypatc
     assert "captive-portal DNS hijack skipped" in caplog.text
 
 
-#  -- setup PIN: the one thing in this handshake that never crosses the
-#  network, so it is the only real defense against someone who got the
-#  AP password without ever seeing the device itself
+#  -- PIN removal (feature/button-instead-of-pin): master's setup PIN
+#  proved physical presence at the device because it never crossed the
+#  network. On this branch the setup AP itself cannot come up without
+#  someone physically holding the button for 3-6s (see
+#  button_listener.py), which proves the same thing, so the PIN was
+#  removed rather than kept redundant. These tests guard against it
+#  quietly coming back.
 
 
-def test_start_includes_a_pin_in_the_pairing_info():
+def test_pairing_info_has_no_pin_field():
     session = ProvisioningSession(interface="wlan0", simulate=True)
     pairing = session.start()
 
-    assert pairing.pin == session.pin_for_testing()
-    assert pairing.pin.isdigit()
-    assert len(pairing.pin) == 6
+    assert not hasattr(pairing, "pin")
+    assert "pin" not in {f.name for f in dataclasses.fields(pairing)}
 
 
-def test_pin_is_stable_across_a_failed_join_retry_cycle(monkeypatch):
-    """The AP restarts after a failed join so the technician can retry
-    (see test_failed_join_restarts_the_ap_so_the_technician_can_retry),
-    but the PIN shown at the start of the session must still be the
-    right one to use for that retry, not a freshly rotated value the
-    technician never saw."""
+def test_session_has_no_pin_for_testing_method():
     session = ProvisioningSession(interface="wlan0", simulate=True)
-    pairing = session.start()
-    original_pin = pairing.pin
-
-    monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
-
-    _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "wrongpass"})
-    _wait_for_state(session, {State.FAILED})
-
-    assert session.state == State.FAILED
-    assert session.pin_for_testing() == original_pin
+    assert not hasattr(session, "pin_for_testing")
 
 
-def test_receive_credentials_rejects_a_wrong_pin_without_touching_crypto_state():
-    """A wrong PIN must be rejected before any decrypt attempt, and must
-    not move the session to FAILED the way a garbled envelope does: a
-    PIN typo should not force an AP-restart retry cycle, the technician
-    should just be able to try again."""
+def test_receive_credentials_rejects_an_extra_positional_argument():
+    """A caller (or a future edit) passing a third positional argument,
+    the shape a reintroduced PIN check would take, must fail loudly
+    with a TypeError rather than being silently accepted and ignored."""
     session = ProvisioningSession(interface="wlan0", simulate=True)
     pairing = session.start()
 
@@ -492,12 +442,8 @@ def test_receive_credentials_rejects_a_wrong_pin_without_touching_crypto_state()
         session_key, {"ssid": "x", "password": "y"}, associated_data=session.device_id.encode()
     )
 
-    wrong_pin = "0" * 6 if session.pin_for_testing() != "0" * 6 else "1" * 6
-
-    with pytest.raises(ValueError, match="Incorrect PIN"):
-        session.receive_credentials(configurator.public_bytes_b64(), envelope, wrong_pin)
-
-    assert session.state == State.WAITING_FOR_CREDENTIALS
+    with pytest.raises(TypeError):
+        session.receive_credentials(configurator.public_bytes_b64(), envelope, "000000")
 
 
 def test_start_uses_the_real_ap_ip_instead_of_the_hardcoded_default(monkeypatch):

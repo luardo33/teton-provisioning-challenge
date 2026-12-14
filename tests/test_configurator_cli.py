@@ -47,7 +47,6 @@ def _base_argv():
         "--url", "https://127.0.0.1:8443",
         "--ssid", "Bunkeren",
         "--wifi-password", "hunter2",
-        "--pin", "482917",
         "--insecure", "--yes",
     ]
 
@@ -93,19 +92,36 @@ def test_survives_a_dropped_connection_mid_poll_instead_of_crashing():
     assert code == 0
 
 
-def test_yes_without_pin_is_rejected_instead_of_hanging_on_input(capsys):
-    """--yes means scripted/CI use with no human present. Without --pin
-    there would be nothing to fall back on except a blocking input(),
-    which would hang any CI run forever instead of failing fast."""
-    argv = [
-        "--url", "https://127.0.0.1:8443",
-        "--ssid", "Bunkeren",
-        "--wifi-password", "hunter2",
-        "--insecure", "--yes",
-    ]
-    code = _run_main(argv, _pair_payload(), provision_status_code=200, status_sequence=[])
-    assert code == 2
-    assert "--pin" in capsys.readouterr().out
+def test_no_pin_argument_exists_at_all(capsys):
+    """Regression test for feature/button-instead-of-pin: this CLI used
+    to require --pin (or a blocking input() prompt for it) before
+    --yes could be used for scripted/CI runs at all. With the PIN
+    requirement dropped (see device/app.py,
+    device/provisioning_session.py), --pin is not a recognized
+    argument any more, and must fail argparse's own way (exit code 2,
+    "unrecognized arguments" on stderr), not this tool's old
+    no-one-to-prompt message."""
+    with patch.object(
+        sys,
+        "argv",
+        ["configurator_cli.py", *_base_argv(), "--pin", "482917"],
+    ), pytest.raises(SystemExit) as exc_info:
+        configurator_cli.main()
+    assert exc_info.value.code == 2
+    assert "unrecognized arguments: --pin" in capsys.readouterr().err
+
+
+def test_yes_with_no_pin_option_works_fine():
+    """--yes used to require --pin to avoid hanging on a blocking
+    input(). With no PIN step at all on this branch, --yes alone must
+    work without any special-casing."""
+    code = _run_main(
+        _base_argv(),
+        _pair_payload(),
+        provision_status_code=200,
+        status_sequence=[{"state": "connected", "ip": "10.42.0.7"}],
+    )
+    assert code == 0
 
 
 def test_reports_ambiguous_outcome_instead_of_crashing_when_connection_never_returns(capsys):

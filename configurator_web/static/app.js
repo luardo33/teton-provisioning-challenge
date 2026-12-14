@@ -6,12 +6,14 @@
  * external network calls: nacl-fast.min.js is vendored locally so this
  * works with zero internet access, as required.
  *
- * POST /api/provision also carries the one-time setup PIN the
- * technician reads off the device's own screen (see
- * device/provisioning_session.py). It is never fetched by this script;
- * GET /api/pair already hands the device's public key to anyone on the
- * setup AP, so confirming the fingerprint only guards against a rogue
- * device, not a rogue configurator, and the PIN is what closes that gap.
+ * GET /api/pair hands the device's public key to anyone on the setup
+ * AP, so confirming the fingerprint below guards against a rogue
+ * device, not a rogue configurator. On the branch this app ships with
+ * (feature/button-instead-of-pin), there is no PIN step: the setup AP
+ * this page is served over cannot exist without someone physically
+ * holding the device's button for 3-6s first, which is the same
+ * physical-presence guarantee a PIN would add (see
+ * device/provisioning_session.py).
  *
  * Crypto split:
  *   - X25519 scalar multiplication: done with tweetnacl (nacl.scalarMult),
@@ -94,7 +96,6 @@ const statusSection = document.getElementById("step-status");
 const statusText = document.getElementById("status-text");
 const ssidInput = document.getElementById("ssid");
 const passwordInput = document.getElementById("password");
-const pinInput = document.getElementById("pin");
 const togglePasswordBtn = document.getElementById("toggle-password");
 
 // canSubmit() itself lives in form_validation.js (loaded before this
@@ -107,15 +108,13 @@ function updateSubmitEnabled() {
   submitBtn.disabled = !canSubmit(
     confirmCheckbox.checked,
     ssidInput.value,
-    passwordInput.value,
-    pinInput.value
+    passwordInput.value
   );
 }
 
 confirmCheckbox.addEventListener("change", updateSubmitEnabled);
 ssidInput.addEventListener("input", updateSubmitEnabled);
 passwordInput.addEventListener("input", updateSubmitEnabled);
-pinInput.addEventListener("input", updateSubmitEnabled);
 
 // Lets the technician see the Wi-Fi password they are typing, the same way
 // most Wi-Fi join dialogs do, so a typo (the actual cause of more than one
@@ -183,7 +182,7 @@ async function pollStatus() {
       return;
     }
     if (data.state === "failed") {
-      statusText.textContent = data.error || "Connection failed. Check the network name, password, and PIN, then try again.";
+      statusText.textContent = data.error || "Connection failed. Check the network name and password, then try again.";
       statusText.className = "error";
       // The device's setup AP is back up for another attempt, let the
       // technician resubmit without reloading the page.
@@ -215,7 +214,6 @@ form.addEventListener("submit", async (ev) => {
   // the faster, same-device version of that same rule.
   const ssid = document.getElementById("ssid").value.trim();
   const password = document.getElementById("password").value.trim();
-  const pin = document.getElementById("pin").value.trim();
 
   if (!ssid || !password) {
     statusSection.classList.remove("hidden");
@@ -243,7 +241,6 @@ form.addEventListener("submit", async (ev) => {
     body: JSON.stringify({
       configurator_pubkey: b64urlEncode(configuratorPublicKeyBytes),
       envelope,
-      pin,
     }),
   });
 

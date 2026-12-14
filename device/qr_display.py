@@ -72,22 +72,11 @@ class PairingInfo:
     server_url: str
     pubkey_b64: str
     pubkey_fingerprint: str
-    # The one-time setup PIN (see provisioning_session._generate_pin).
-    # Deliberately left out of to_json() below and out of
-    # provisioning_session.pairing_response() (what GET /api/pair
-    # serves): this field exists on PairingInfo only so the
-    # terminal/screen banner below can show it. If to_json() or any
-    # other serialization of this object is ever extended, this field
-    # must stay out of it, the same way ap_password must never reach a
-    # log or response meant for anyone but the person standing at the
-    # device.
-    pin: str
 
     def to_json(self) -> str:
         """Kept for reference/debug logging; no longer what the QR encodes
         (see module docstring) and not read back by any code in this
-        project. Deliberately does not include pin, see the field's own
-        comment above."""
+        project."""
         return json.dumps(
             {
                 "v": 1,
@@ -120,8 +109,8 @@ def _box(lines: list[str]) -> str:
     one, with every line centered inside it.
 
     Used so a value that actually matters to the person standing at the
-    device (the setup network name and password, the verification key,
-    the PIN) visually stands apart from the surrounding paragraph of
+    device (the setup network name and password, the verification key)
+    visually stands apart from the surrounding paragraph of
     instructions, instead of being just another word in a sentence,
     which was hard to pick out at a glance for a non-technical reader.
     """
@@ -156,7 +145,6 @@ def render_qr_terminal(pairing_info: PairingInfo) -> str:
         ]
     )
     key_box = _box([f"KEY: {pairing_info.pubkey_fingerprint}"])
-    pin_box = _box([f"PIN: {pairing_info.pin}"])
 
     summary = (
         f"\n{'=' * banner_width}\n"
@@ -178,15 +166,9 @@ def render_qr_terminal(pairing_info: PairingInfo) -> str:
         f"   browsers need a second try with a self-signed certificate.\n\n"
         f"2. Confirm this key matches what the setup page shows you:\n\n"
         f"{_indented(key_box)}\n\n"
-        f"3. When asked, enter this one-time setup PIN:\n\n"
-        f"{_indented(pin_box)}\n\n"
-        f"   (shown only here, never share it over a call or message, only\n"
-        f"   someone standing at this device needs it)\n"
-        f"4. Enter your facility's Wi-Fi name and password when asked.\n\n"
+        f"3. Enter your facility's Wi-Fi name and password when asked.\n\n"
         f"{ascii_qr}\n"
         f"(If nothing pops up on the phone, that's normal on some phones,\n"
-        f"just follow step 1 by hand. Keep the PIN private: it's how the\n"
-        f"device knows you're the one standing here, not someone else on\n"
-        f"the network.)\n"
+        f"just follow step 1 by hand.)\n"
     )
     return summary

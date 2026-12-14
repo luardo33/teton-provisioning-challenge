@@ -46,7 +46,6 @@ def test_decrypt_failure_does_not_leak_the_raw_exception_to_the_client(client):
         json={
             "configurator_pubkey": configurator_pubkey,
             "envelope": {"nonce": "notbase64!!", "ciphertext": "alsobad"},
-            "pin": session.pin_for_testing(),
         },
     )
 
@@ -73,7 +72,6 @@ def test_out_of_order_request_gets_a_generic_message_not_an_internal_one(client)
         json={
             "configurator_pubkey": "not-a-real-key",
             "envelope": {"nonce": "x", "ciphertext": "y"},
-            "pin": session.pin_for_testing(),
         },
     )
 
@@ -472,14 +470,14 @@ def test_start_attempt_assigns_a_fresh_module_level_session(monkeypatch, tmp_pat
     """The Flask routes above read the module-level `session` name
     dynamically on every request; start_attempt() has to actually
     reassign it (not some separate holder) for a second attempt's own
-    PIN/keys to be what they see."""
+    keys to be what they see."""
     previous_session = app_module.session
     attempt = _start_test_attempt(
         monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
     )
     try:
         assert app_module.session is not previous_session
-        assert app_module.session.pin_for_testing() != previous_session.pin_for_testing()
+        assert app_module.session._keypair is not previous_session._keypair
     finally:
         attempt.stop()
 
@@ -512,16 +510,13 @@ def test_start_attempt_closes_itself_once_its_ap_window_runs_out(monkeypatch, tm
 
 
 def _garbage_request():
-    # Deliberately malformed envelope and a PIN essentially guaranteed
-    # to be wrong: the point of these tests is whether the request gets
-    # counted and blocked at all, not what happens after it is accepted,
-    # so it does not need to be a valid encrypted envelope or the real
-    # PIN. This also happens to model the realistic attacker these tests
-    # care about: one that never saw the device's own screen.
+    # Deliberately malformed envelope: the point of these tests is
+    # whether the request gets counted and blocked at all, not what
+    # happens after it is accepted, so it does not need to be a valid
+    # encrypted envelope.
     return {
         "configurator_pubkey": "not-a-real-key",
         "envelope": {"nonce": "x", "ciphertext": "y"},
-        "pin": "000000",
     }
 
 
@@ -590,7 +585,6 @@ def test_an_accepted_attempt_still_counts_toward_the_limit(client, monkeypatch):
         json={
             "configurator_pubkey": configurator_pubkey,
             "envelope": {"nonce": "x", "ciphertext": "y"},
-            "pin": app_module.session.pin_for_testing(),
         },
     )
     assert first.status_code != 429
@@ -599,50 +593,48 @@ def test_an_accepted_attempt_still_counts_toward_the_limit(client, monkeypatch):
     assert second.status_code == 429
 
 
-# -- setup PIN: the one credential in this exchange that GET /api/pair
-# never hands out, so it is what actually distinguishes a real
-# technician from anyone who just scripted against the API
+# -- PIN removal (feature/button-instead-of-pin): see
+# provisioning_session.receive_credentials's own docstring for why.
+# These guard the HTTP surface against it quietly coming back.
 
 
-def test_provision_rejects_a_wrong_pin_with_a_safe_message(client):
-    app_module.session.start()
-    configurator_pubkey = crypto.KeyPair.generate().public_bytes_b64()
+def test_api_provision_succeeds_with_no_pin_field_in_the_request_body(client):
+    session = app_module.session
+    pairing = session.start()
+
+    configurator = crypto.KeyPair.generate()
+    device_pub = crypto.public_key_from_b64(pairing.pubkey_b64)
+    session_key = crypto.derive_session_key(configurator.private_key, device_pub)
+    envelope = crypto.encrypt_payload(
+        session_key, {"ssid": "x", "password": "y"}, associated_data=session.device_id.encode()
+    )
 
     resp = client.post(
         "/api/provision",
         json={
-            "configurator_pubkey": configurator_pubkey,
-            "envelope": {"nonce": "x", "ciphertext": "y"},
-            "pin": "000000",
+            "configurator_pubkey": configurator.public_bytes_b64(),
+            "envelope": envelope,
         },
     )
 
-    assert resp.status_code == 400
-    body = resp.get_json()
-    assert "pin" in body["error"].lower()
-    # Must not leak the real PIN back in the rejection message.
-    assert app_module.session.pin_for_testing() not in body["error"]
+    assert resp.status_code == 200
+    assert resp.get_json() == {"status": "connecting"}
 
 
-def test_api_pair_never_includes_the_pin(client):
+def test_api_debug_pin_route_no_longer_exists(client):
+    """Existed only so a human-free test/demo harness could learn the
+    PIN the way a real technician reads it off the screen. With no PIN
+    on this branch, the route is gone entirely, in simulate mode too,
+    not just disabled outside it."""
+    resp = client.get("/api/debug/pin")
+    assert resp.status_code == 404
+
+
+def test_api_pair_response_has_only_the_expected_keys(client):
     app_module.session.start()
     resp = client.get("/api/pair")
     body = resp.get_json()
-    assert "pin" not in body
-    assert app_module.session.pin_for_testing() not in resp.get_data(as_text=True)
-
-
-def test_api_debug_pin_returns_the_real_pin_in_simulate_mode(client):
-    app_module.session.start()
-    resp = client.get("/api/debug/pin")
-    assert resp.status_code == 200
-    assert resp.get_json()["pin"] == app_module.session.pin_for_testing()
-
-
-def test_api_debug_pin_is_unavailable_outside_simulate_mode(client, monkeypatch):
-    monkeypatch.setattr(app_module, "SIMULATE", False)
-    resp = client.get("/api/debug/pin")
-    assert resp.status_code == 404
+    assert set(body.keys()) == {"device_id", "pubkey", "pubkey_fp"}
 
 
 # -- /api/status: the contract app.js's init() relies on to show a prior
@@ -661,7 +653,7 @@ def test_api_status_reports_state_and_error_after_a_failed_join(client):
     session = app_module.session
     session.start()
     session.state = State.FAILED
-    session._error = "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
+    session._error = "Could not connect with the details provided. Check the network name and password, then try again."
 
     resp = client.get("/api/status")
 
@@ -670,7 +662,7 @@ def test_api_status_reports_state_and_error_after_a_failed_join(client):
     assert body["state"] == "failed"
     assert (
         body["error"]
-        == "Could not connect with the details provided. Check the network name, password, and PIN, then try again."
+        == "Could not connect with the details provided. Check the network name and password, then try again."
     )
 
 

@@ -7,7 +7,6 @@ HTTPS server the device runs on its temporary access point. Serves:
   GET  /api/pair          -> device's public key + fingerprint
   POST /api/provision     -> receive encrypted credentials, trigger connect
   GET  /api/status        -> poll connection status
-  GET  /api/debug/pin     -> simulate mode only, see note below
 
 Everything here is served over HTTPS with a self-signed certificate that
 is generated fresh per device on first run (see gen_cert.py) and whose
@@ -36,28 +35,35 @@ technician. This does not require trusting IPs for anything else, it
 only slows down one noisy source without touching any other device on
 the same AP.
 
-POST /api/provision also requires a PIN shown only on the device's own
-screen/terminal (see provisioning_session._generate_pin), never served
-by GET /api/pair or any other endpoint. This is what actually closes
-the gap above for someone who never had physical access to the device:
-knowing the public key is not enough. It is not, and cannot be, a
-defense against someone who can see the device's own screen, since
-they read the same PIN a real technician would; see docs/ARCHITECTURE.md.
+On master (the PIN-based submission that ships), POST /api/provision
+also requires a PIN shown only on the device's own screen/terminal,
+never served by GET /api/pair or any other endpoint. That is what
+closes the gap above for someone who never had physical access to the
+device: knowing the public key is not enough. It is not, and cannot
+be, a defense against someone who can see the device's own screen,
+since they read the same PIN a real technician would; see
+docs/ARCHITECTURE.md.
 
-GET /api/debug/pin exists only in simulate mode, so the automated demo
-and test harness can learn the PIN the way a real technician reads it
-off the screen, without a human present. It is not registered, in any
-form, outside simulate mode.
+On this branch (feature/button-instead-of-pin), /api/provision no
+longer checks a PIN at all: the setup AP this endpoint is reached
+over cannot come up in the first place without someone physically
+holding the button for 3-6s (see device/button_listener.py), which is
+the same physical-presence guarantee the PIN existed to provide.
+Requiring both would mean proving the same thing twice; see
+provisioning_session.receive_credentials's own docstring and
+docs/ARCHITECTURE.md section 3 for the fuller reasoning, including why
+the fingerprint-confirmation step stays regardless (it guards against
+a different thing, a rogue device, that physical access to a button
+does nothing to rule out).
 
 The setup AP a provisioning attempt brings up (see start_attempt()
 below) closes itself after TETON_AP_WINDOW_S seconds if nobody has
 successfully provisioned by then (see _exit_after_ap_window_expires
 below), not just after a successful join. This is what makes the
-button-instead-of-PIN prototype's 3-6s "open the AP" action
+button-driven prototype's 3-6s "open the AP" action
 (device/button_listener.py, feature/button-instead-of-pin branch, not
 part of this submission) a bounded window rather than a standing one;
-see docs/ARCHITECTURE.md section 6/7. The PIN above is unaffected
-either way, both flows go through the same /api/provision check.
+see docs/ARCHITECTURE.md section 6/7.
 
 start_attempt() is what makes one provisioning attempt restartable
 without restarting this whole process: button_listener.py (the same
@@ -177,7 +183,7 @@ EXIT_GRACE_S = float(os.environ.get("TETON_EXIT_GRACE_S", "5"))
 # approached) would sit with the AP, and everything reachable on it,
 # up indefinitely. 300s (5 minutes) by design, not 2: a technician
 # still has to scan the QR, check the fingerprint, and type the real
-# facility SSID/password/PIN by hand, and 2 minutes is tight for that
+# facility SSID/password by hand, and 2 minutes is tight for that
 # without feeling rushed. 0 (or negative) disables this and restores
 # the old always-open-until-success behavior.
 AP_WINDOW_S = float(os.environ.get("TETON_AP_WINDOW_S", "300"))
@@ -257,9 +263,8 @@ def api_provision():
     body = request.get_json(force=True, silent=False)
     configurator_pubkey = body["configurator_pubkey"]
     envelope = body["envelope"]
-    pin = body["pin"]
     try:
-        result = session.receive_credentials(configurator_pubkey, envelope, pin)
+        result = session.receive_credentials(configurator_pubkey, envelope)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Provisioning request failed")
         # Never forward str(exc) to the client: it can repeat internal
@@ -277,20 +282,6 @@ def api_provision():
 @app.get("/api/status")
 def api_status():
     return jsonify(session.status())
-
-
-@app.get("/api/debug/pin")
-def api_debug_pin():
-    """Exists only so the automated demo/test harness, which has no
-    human present, can learn the session PIN the same way a real
-    technician reads it off the device's own screen (see scripts/demo.sh
-    and scripts/node_configurator_sim.js). Disabled outside simulate
-    mode: the PIN's entire purpose is that it never crosses the network,
-    so a real deployment must never serve it here, under any
-    circumstance."""
-    if not SIMULATE:
-        return jsonify({"error": "not found"}), 404
-    return jsonify({"pin": session.pin_for_testing()})
 
 
 class _TimeoutWSGIRequestHandler(WSGIRequestHandler):
@@ -485,7 +476,7 @@ def start_attempt(
     host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"
 ) -> Attempt:
     """Starts one fresh provisioning attempt (a new ProvisioningSession,
-    its own PIN/AP password/QR, its own AP window) on a background
+    its own AP password/QR, its own AP window) on a background
     thread, and returns immediately with a handle to it rather than
     blocking until it is done; see run() below for the blocking,
     single-attempt-per-process entry point this itself replaces the
@@ -494,7 +485,7 @@ def start_attempt(
     Reassigns the module-level `session` (global, not a new indirection):
     the Flask routes above already read that name dynamically on every
     request, so pointing it at a fresh ProvisioningSession here is
-    enough for them to see this attempt's own PIN/keys, no further
+    enough for them to see this attempt's own keys, no further
     wiring needed. A second call while a previous attempt's thread is
     still alive would silently replace `session` out from under that
     still-running attempt's own routes; callers (button_listener.py's
@@ -516,7 +507,7 @@ def start_attempt(
         # flush=True matters here specifically: under systemd (or any
         # run where stdout is not a tty), Python fully buffers stdout
         # instead of flushing per line, so this banner, the only place
-        # the AP password, fingerprint, and PIN are shown, could sit
+        # the AP password and fingerprint are shown, could sit
         # unflushed in the buffer for as long as the process keeps
         # running waiting for a configurator, invisible in
         # `journalctl` the whole time. Caught on real hardware the

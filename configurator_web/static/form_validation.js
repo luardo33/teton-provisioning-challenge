@@ -13,16 +13,20 @@
  * loaded, not as an ES module.
  *
  * Previously the Connect button was gated on the confirmation checkbox
- * alone: it looked clickable with the SSID, password, or PIN field
- * still empty, relying entirely on the browser's own "required"
- * validation popup to catch that at actual submit time. That popup is
- * not something every captive-portal webview a phone opens
- * automatically renders consistently, so the button's own enabled
- * state needed to reflect this directly instead.
+ * alone: it looked clickable with the SSID or password field still
+ * empty, relying entirely on the browser's own "required" validation
+ * popup to catch that at actual submit time. That popup is not
+ * something every captive-portal webview a phone opens automatically
+ * renders consistently, so the button's own enabled state needed to
+ * reflect this directly instead.
+ *
+ * No PIN field here: this app ships on feature/button-instead-of-pin,
+ * which dropped the PIN step entirely (see device/app.py and
+ * device/provisioning_session.py).
  */
 
-function canSubmit(confirmed, ssid, password, pin) {
-  return Boolean(confirmed && ssid.trim() && password.trim() && pin.trim());
+function canSubmit(confirmed, ssid, password) {
+  return Boolean(confirmed && ssid.trim() && password.trim());
 }
 
 // No-op in the browser: module is undefined there, since this file is

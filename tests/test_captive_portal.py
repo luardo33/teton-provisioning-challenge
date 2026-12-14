@@ -15,7 +15,6 @@ def _pairing():
         server_url="https://10.42.0.1:8443",
         pubkey_b64="deadbeef",
         pubkey_fingerprint="AB12-CD34-EF56-7890",
-        pin="482917",
     )
 
 

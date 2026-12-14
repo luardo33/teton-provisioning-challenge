@@ -4,16 +4,12 @@
 // separate crypto implementation) to prove the real app.js logic is
 // interoperable with the Python device side.
 //
-// Usage: node node_configurator_sim.js <base_url> <ssid> <password> [pin]
+// Usage: node node_configurator_sim.js <base_url> <ssid> <password>
 //
-// pin is the one-time setup PIN a real technician reads off the
-// device's own screen (see device/provisioning_session.py). Since this
-// script exists purely to stand in for a phone in automated/CI runs
-// (unlike configurator_cli.py, which a real technician could also run),
-// it falls back to the simulate-mode-only GET /api/debug/pin endpoint
-// when no pin is given on the command line, for convenience when run
-// by hand outside scripts/demo.sh. demo.sh itself always passes one
-// explicitly.
+// No PIN here: this script talks to the feature/button-instead-of-pin
+// branch's device/app.py, which dropped the PIN requirement (see that
+// file and device/provisioning_session.py). master's PIN-based
+// submission is unaffected; this script ships only on this branch.
 
 const fs = require("fs");
 const path = require("path");
@@ -22,7 +18,6 @@ const vm = require("vm");
 const BASE_URL = process.argv[2] || "https://127.0.0.1:8443";
 const SSID = process.argv[3] || "HospitalWing-Main";
 const PASSWORD = process.argv[4] || "S3cur3-Hospital-Pass!";
-const PIN_ARG = process.argv[5];
 
 // Load the vendored tweetnacl build into a sandbox exposing `window`/`self`
 // so the UMD wrapper attaches `nacl` to it, then pull `nacl` back out.
@@ -71,22 +66,6 @@ async function encryptPayload(aesKey, obj, associatedData) {
   return { nonce: b64urlEncode(nonce), ciphertext: b64urlEncode(new Uint8Array(ciphertextBuf)) };
 }
 
-async function getPin(agent) {
-  if (PIN_ARG) return PIN_ARG;
-  console.log(
-    "[configurator] no PIN given on the command line, fetching it from the simulate-only " +
-    "GET /api/debug/pin endpoint (a real technician would read this off the device screen instead)"
-  );
-  const res = await fetch(`${BASE_URL}/api/debug/pin`, { agent });
-  if (!res.ok) {
-    throw new Error(
-      "Could not fetch a PIN from /api/debug/pin (not running in simulate mode?). Pass one explicitly as the 5th argument."
-    );
-  }
-  const data = await res.json();
-  return data.pin;
-}
-
 async function main() {
   const agent = new (require("https").Agent)({ rejectUnauthorized: false }); // self-signed cert, as in a real browser's "proceed anyway"
 
@@ -95,8 +74,6 @@ async function main() {
   const pairData = await pairRes.json();
   console.log("[configurator] device says its fingerprint is:", pairData.pubkey_fp);
   console.log("[configurator] (technician visually confirms this matches the device screen)");
-
-  const pin = await getPin(agent);
 
   const devicePublicKeyBytes = b64urlDecode(pairData.pubkey);
 
@@ -120,7 +97,6 @@ async function main() {
     body: JSON.stringify({
       configurator_pubkey: b64urlEncode(configuratorPublicKeyBytes),
       envelope,
-      pin,
     }),
     agent,
   });

@@ -805,11 +805,37 @@ Changes that would be needed:
    the join), called from `_exit_after_ap_window_expires` right before
    it shuts the servers down. See `docs/DEVELOPMENT_LOG.md`.
 
-   Not yet run against a real GPIO button, or even F12 on the actual
-   Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
-   exactly what has and has not been validated on real hardware so
-   far. Not merged into the PIN-based submission on `master` either
-   way: that flow is unchanged and is what ships unless this branch
+   **The PIN removal itself.** Everything above fixed gaps in how the
+   button behaves alongside the PIN. With the provisioned-gate fix
+   landed and confirmed on real hardware, the PIN credential check in
+   `provisioning_session.receive_credentials()` has now actually been
+   removed on this branch, not just discussed as a future possibility
+   the way items 6-8 above frame it: `/api/provision` no longer takes
+   or checks a `pin` field at all, `/api/debug/pin` is gone, and
+   `PairingInfo`/the QR banner/the configurator web form and CLI no
+   longer carry a PIN anywhere. The reasoning is the same this section
+   already gives for why the button replaces the PIN's "a human is at
+   the device right now" property: the setup AP a configurator talks
+   to cannot exist without someone having held the button for 3-6s
+   first, so a second, separate proof of the same fact inside that
+   same request is redundant. The fingerprint-confirmation step is
+   unaffected and stays: it guards against a rogue device, which
+   physical access to a button does nothing to rule out. See
+   `device/provisioning_session.py`'s own docstring on
+   `receive_credentials()` and `docs/DEVELOPMENT_LOG.md` for the full
+   change, including the tests added to guard against the PIN quietly
+   coming back.
+
+   F12 on the actual Ubuntu laptop has since been validated
+   end to end, including the four fixes above; see
+   `docs/DEVELOPMENT_LOG.md` for the real-hardware findings and
+   `docs/BUTTON_TESTING.md` for how to build, install, and exercise
+   the flow yourself. The PIN removal itself is not yet validated on
+   real hardware, only in simulate mode (`scripts/demo.sh`) and the
+   automated test suite; that is the next real-hardware step for this
+   branch. A real GPIO button has still not been tried either.
+   Not merged into the PIN-based submission on `master` either way:
+   that flow is unchanged and is what ships unless this branch
    reaches real-hardware validation first.
 
    This also feeds directly into item 3's fleet audit trail: "device

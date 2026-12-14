@@ -11,22 +11,23 @@ It performs the exact same steps as the browser app:
   1. GET /api/pair, show the device's key fingerprint for manual confirmation.
   2. Derive a shared session key (X25519 + HKDF-SHA256) and encrypt the
      target Wi-Fi credentials with AES-256-GCM.
-  3. POST /api/provision (with the one-time setup PIN shown on the
-     device's own screen), then poll /api/status until the device
+  3. POST /api/provision, then poll /api/status until the device
      reports connected or failed.
 
 Usage:
     python3 configurator_cli.py --url https://192.168.4.1:8443 \\
         --ssid "HospitalWing-Main" --wifi-password "..." \\
-        --pin 123456 [--insecure] [--yes]
+        [--insecure] [--yes]
 
 --insecure skips TLS certificate verification (needed for the device's
 self-signed cert unless you have installed it as trusted). --yes skips
 the interactive "does this fingerprint match the device screen?" prompt,
 for scripted/CI use only; a real technician run should never pass --yes.
---pin is the one-time setup PIN shown on the device's own screen, never
-fetched from any API by this tool (omit it to be prompted interactively;
---yes with no --pin is an error, since there would be no one to prompt).
+
+No --pin option: this tool talks to the feature/button-instead-of-pin
+branch's device/app.py, which dropped the PIN requirement (see that
+file and device/provisioning_session.py). master's own PIN-based
+submission is unaffected; this CLI tool ships only on this branch.
 """
 
 from __future__ import annotations
@@ -50,19 +51,7 @@ def main() -> int:
     parser.add_argument("--wifi-password", default=None, help="Target Wi-Fi password (omit to be prompted securely)")
     parser.add_argument("--insecure", action="store_true", help="Do not verify the device's TLS certificate")
     parser.add_argument("--yes", action="store_true", help="Skip the fingerprint confirmation prompt (scripted use only)")
-    parser.add_argument(
-        "--pin",
-        default=None,
-        help="One-time setup PIN shown on the device's own screen (omit to be prompted)",
-    )
     args = parser.parse_args()
-
-    if args.pin is None and args.yes:
-        print(
-            "[configurator] --yes given with no --pin: there is no one to prompt and this tool "
-            "never fetches the PIN itself. Pass --pin with the value shown on the device screen."
-        )
-        return 2
 
     verify = not args.insecure
     if args.insecure:
@@ -84,15 +73,6 @@ def main() -> int:
             print("[configurator] Aborting: fingerprint not confirmed. This protects against a rogue access point.")
             return 1
 
-    # Unlike the fingerprint above, the PIN is never fetched from the
-    # API: GET /api/pair hands out the fingerprint (and the key it is
-    # derived from) to anyone who asks, so confirming it only guards
-    # against a rogue device, not a rogue configurator. The PIN is only
-    # ever shown on the device's own screen, so having it is what
-    # actually proves this tool is being run by someone standing at the
-    # device (see device/provisioning_session.py).
-    pin = args.pin or input("Enter the one-time setup PIN shown on the device screen: ").strip()
-
     device_pub = crypto.public_key_from_b64(pair_data["pubkey"])
     configurator_keys = crypto.KeyPair.generate()
     session_key = crypto.derive_session_key(configurator_keys.private_key, device_pub)
@@ -109,7 +89,6 @@ def main() -> int:
         json={
             "configurator_pubkey": configurator_keys.public_bytes_b64(),
             "envelope": envelope,
-            "pin": pin,
         },
         verify=verify,
         timeout=15,

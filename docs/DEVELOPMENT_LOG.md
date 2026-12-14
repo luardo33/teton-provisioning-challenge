@@ -1189,3 +1189,88 @@ which appeared in the pre-fix run. Both lines come straight out of
 calls that actually run `nmcli connection down` /
 `connection delete` against `teton-provisioning-ap`. `close_ap()`
 tears the AP down on timeout as intended.
+
+## Removing the PIN itself, now that the button is confirmed enough on its own
+
+With the provisioned-gate, device-detection, and `close_ap()` fixes
+above all confirmed on real hardware, the branch's namesake step was
+still undone: `device/app.py`/`device/provisioning_session.py` kept
+requiring and checking a PIN on every `/api/provision` call, same as
+`master`, even though nothing about this branch's own design still
+needed it. Asked directly whether the button alone is now enough to
+drop it, and decided yes: the setup AP a configurator ever talks to
+cannot exist in the first place without someone having physically
+held the button for 3-6s first (`Orchestrator.open_ap()`, this
+session's own earlier fixes), which is exactly the "a human is at the
+device right now" property the PIN existed to prove over a network
+request that otherwise carries no such guarantee. Requiring both
+would mean proving the same fact twice.
+
+Removed everywhere it existed on this branch, not left as a disabled
+or optional field:
+
+- `device/provisioning_session.py`: `_generate_pin()`, the `_pin`
+  field, `pin_for_testing()`, and the `pin != self._pin` check inside
+  `receive_credentials()`, which now takes two arguments instead of
+  three. The two comments in this file that still described the
+  systemd boot-time condition as the only enforcement mechanism (from
+  an earlier fix this session) needed no further change; a separate
+  stale comment calling the DHCP single-client limit "complementary to
+  the PIN, not a replacement for it" was reworded, since there may be
+  no PIN to be complementary to at all now, depending on the branch.
+- `device/app.py`: the `pin` field read out of the `/api/provision`
+  body, and the `/api/debug/pin` route entirely (it existed only so a
+  human-free harness could learn the PIN the way a technician reads it
+  off the screen; with no PIN, there is nothing for it to serve).
+  Several comments across this file and `button_listener.py` that
+  described the PIN/button as coexisting, or the replacement as still
+  hypothetical, were corrected to say what is actually true on this
+  branch now.
+- `device/qr_display.py`: the `pin` field on `PairingInfo`, and the
+  pairing banner's PIN box and "enter this PIN" step (steps renumbered
+  accordingly).
+- `configurator_web/static/index.html`, `app.js`, `form_validation.js`:
+  the PIN input field, its submit-enable check, and the field sent in
+  the `/api/provision` body.
+- `configurator_cli/configurator_cli.py`: the `--pin` argument
+  entirely (not just made optional), and the `--yes`-with-no-PIN error
+  path that only existed because of it.
+- `scripts/node_configurator_sim.js`, `scripts/demo.sh`: the
+  `/api/debug/pin` fallback fetch and the PIN argument passed to both
+  configurator implementations.
+
+Tests updated to match, and new ones added specifically to catch the
+PIN quietly coming back rather than just deleting the old coverage:
+`test_pairing_info_has_no_pin_field` (both `test_session.py` and
+`test_qr_display.py`), `test_session_has_no_pin_for_testing_method`,
+`test_receive_credentials_rejects_an_extra_positional_argument` (a
+reintroduced PIN check would take a third positional argument; this
+must now fail loudly with `TypeError` instead of silently working),
+`test_api_debug_pin_route_no_longer_exists`,
+`test_api_provision_succeeds_with_no_pin_field_in_the_request_body`,
+`test_api_pair_response_has_only_the_expected_keys`, and on the CLI
+side `test_no_pin_argument_exists_at_all` (argparse itself must now
+reject `--pin` as unrecognized) and
+`test_yes_with_no_pin_option_works_fine`. 239 tests passing (net four
+fewer than before: several PIN-specific tests no longer apply and
+were removed rather than contorted into testing something else).
+
+`scripts/demo.sh` run end to end afterward, both configurator
+implementations (the Node.js simulation of the real browser `app.js`,
+and the Python CLI), to confirm the actual crypto handshake still
+completes with no PIN anywhere in either payload, not just that the
+unit tests agree with each other. Both reported success.
+
+Not yet verified on real hardware. The provisioned-gate,
+device-detection, and `close_ap()` fixes above were each confirmed
+live on the Ubuntu laptop before being considered done; this one
+still needs the same treatment: a real phone pairing through the
+captive portal and web app with no PIN prompt at all, end to end. The
+fingerprint-confirmation step is unaffected by any of this and still
+needs checking on the setup page as before.
+
+See `docs/ARCHITECTURE.md` section 8 for the threat-model update
+(why removing the PIN here is sound, and what still has to hold for
+it to stay sound: the fingerprint check, and the provisioned-gate and
+single-client-limit fixes already in place) and `docs/BUTTON_TESTING.md`
+for the pairing banner's updated expected output.
