@@ -5,3 +5,10 @@ requests>=2.31
 pytest>=8.0
 markdown>=3.5
 xhtml2pdf>=0.2.11
+
+# Only for device/button_listener.py, the button-instead-of-PIN
+# prototype on this branch (not part of the PIN-based submission,
+# see docs/ARCHITECTURE.md section 6 and this module's own top
+# docstring). Everything else in requirements.txt is needed to run
+# app.py or the test suite either way; this one is not.
+evdev>=1.7
