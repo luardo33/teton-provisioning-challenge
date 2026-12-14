@@ -11,16 +11,28 @@ own branch to prove out the button-instead-of-PIN design documented as
 future work in docs/ARCHITECTURE.md section 6, before deciding whether
 it is ever worth replacing the PIN with it for real.
 
-Design, matching docs/ARCHITECTURE.md section 6:
-  - Hold 3-6 seconds: bring the setup AP up (idempotent: a no-op if it
-    is already up, which it always is in this prototype, since nothing
-    here yet changes app.py's current always-on-at-start behavior; see
-    this module's own module-level docstring note below on scope).
+Design, matching docs/ARCHITECTURE.md section 6/7:
+  - Hold 3-6 seconds: bring the setup AP up if it is not already up
+    (systemctl start teton-provisioning.service, which runs app.py's
+    normal startup, unchanged), or, if it is already up, extend its
+    open window instead of trying to start it again (systemctl start
+    on an already-running unit is a no-op, it would not reset app.py's
+    own window clock; see app.py's _exit_after_ap_window_expires and
+    its SIGUSR1 handler in run(), which this sends via
+    "systemctl kill --signal=SIGUSR1"). AP_WINDOW_S in app.py (5
+    minutes by default) is what makes this a bounded window rather
+    than a standing one, which is what turns this 3-6s action from a
+    no-op check (its first version, see docs/DEVELOPMENT_LOG.md) into
+    an actual replacement for the PIN's "a human is at the device
+    right now" property.
   - Hold 6+ seconds: factory reset, the same effect as running
     scripts/factory_reset.sh by hand, via ProvisioningSession.factory_reset()
     plus "systemctl restart" to actually bring the AP back up under a
     fresh PIN/password/QR, the in-process equivalent of that script's
-    own last step.
+    own last step. Deliberately immediate, not windowed by a further
+    button press: factory reset is already a deliberate 6+s hold, and
+    whoever just did that should see the device back in setup mode
+    right away, not have to press again.
   - Released before 3 seconds: nothing. This is the debounce: an
     accidental brush of the key must not do anything at all.
 
@@ -121,6 +133,65 @@ def iter_actions(events: Iterable[Tuple[int, float]]) -> Iterable[Action]:
         # ignore.
 
 
+def _is_service_active(unit: str = "teton-provisioning.service") -> bool:
+    """True if systemd reports the unit active right now. Used to
+    decide, in _open_ap_window below, whether a 3-6s press should
+    start the service fresh or just extend the window of one already
+    running."""
+    result = subprocess.run(
+        ["systemctl", "is-active", "--quiet", unit],
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _open_ap_window(unit: str = "teton-provisioning.service") -> None:
+    """The 3-6s button action: bring the setup AP up if it is not
+    already up, or extend its open window if it is.
+
+    "systemctl start" on a unit that is already active is a no-op; it
+    does not re-run app.py's startup or reset its AP_WINDOW_S clock
+    (device/app.py), so a second press while the AP is already up
+    would otherwise do nothing useful, right when a technician taking
+    a while is the one case this should help. "systemctl kill
+    --signal=SIGUSR1" delivers that signal to the unit's own running
+    process, which app.py's run() installs a handler for specifically
+    to restart its window from that moment (see
+    app.py._exit_after_ap_window_expires).
+
+    Does not generate a fresh PIN/password/QR of its own, and does not
+    construct a ProvisioningSession to do so: that would be a second,
+    independent object/process from the one app.py is actually
+    running, and calling anything like start_access_point() on it
+    would silently overwrite the real AP's connection profile with a
+    password nobody has seen printed anywhere (caught in this module's
+    first draft, see docs/DEVELOPMENT_LOG.md). systemctl start/kill,
+    acting on the one real service, has no such risk.
+    """
+    if _is_service_active(unit):
+        result = subprocess.run(
+            ["systemctl", "kill", "--signal=SIGUSR1", unit],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            logger.info("Setup AP already up, extended its open window instead of restarting it")
+        else:
+            logger.warning("Setup AP already up, but could not extend its window: %s", result.stderr.strip())
+    else:
+        result = subprocess.run(
+            ["systemctl", "start", unit],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            logger.info("Setup AP was not up, started %s", unit)
+        else:
+            logger.warning("Could not start %s: %s", unit, result.stderr.strip())
+
+
 def _restart_service_into_setup_mode() -> None:
     """The in-process equivalent of scripts/factory_reset.sh's own last
     step. Deliberately a real "systemctl restart", not a reuse of
@@ -215,14 +286,19 @@ def run(
 def main() -> None:
     """Entry point for running this standalone, alongside the real
     teton-provisioning.service, e.g. `sudo python3 button_listener.py`.
-    Needs a live ProvisioningSession to call factory_reset() on; since
-    this prototype runs as a separate process from app.py rather than
-    a thread inside it (see this module's own top docstring on scope),
-    it builds its own, simulate=False to match a real device, only for
-    the purpose of having something to call factory_reset() on — the
-    real device state it acts on (the provisioned marker, the saved
-    nmcli connection profiles) is the same regardless of which process
-    constructed the ProvisioningSession object that calls it.
+    Needs a live ProvisioningSession only for the 6+s factory-reset
+    action (session.factory_reset()); the 3-6s open-AP action
+    (_open_ap_window above) acts on the real teton-provisioning.service
+    unit directly through systemctl, not through a ProvisioningSession
+    object of its own, for the reason _open_ap_window's own docstring
+    explains. This prototype runs as a separate process from app.py
+    rather than a thread inside it (see this module's own top docstring
+    on scope); the session it builds here, simulate=False to match a
+    real device, is only for the purpose of having something to call
+    factory_reset() on, the real device state that method acts on (the
+    provisioned marker, the saved nmcli connection profiles) is the
+    same regardless of which process constructed the object that calls
+    it.
     """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -232,35 +308,11 @@ def main() -> None:
     session = provisioning_session.ProvisioningSession(interface=interface, simulate=False)
     device_path = os.environ.get("TETON_BUTTON_DEVICE")
 
-    def _open_ap() -> None:
-        # Deliberately just a check, not a call to start_access_point():
-        # that would generate a brand new random AP password on *this*
-        # separate ProvisioningSession object (a different Python
-        # object/process than the one app.py is actually running,
-        # which already has the AP up under the password it already
-        # printed) and overwrite the real AP's connection profile with
-        # it, silently invalidating the password a technician may
-        # already be looking at. Today's scope (this module's own top
-        # docstring) is a true no-op here: confirm the AP is already
-        # up, the same thing a real 3s button press would mostly be
-        # confirming in the current always-on-AP architecture, and log
-        # if it unexpectedly is not, rather than risk breaking a
-        # running session to "fix" that from a second process.
-        if session._nm.is_connection_active(provisioning_session.AP_CONNECTION_NAME):
-            logger.info("Setup AP is already up, nothing to do")
-        else:
-            logger.warning(
-                "Setup AP is not currently up. Bringing it up from here would need a "
-                "fresh PIN/password printed somewhere a technician can see, which this "
-                "prototype does not do (see this module's own top docstring); run "
-                "scripts/factory_reset.sh or restart teton-provisioning.service instead."
-            )
-
     def _factory_reset() -> None:
         session.factory_reset()
         _restart_service_into_setup_mode()
 
-    run(on_open_ap=_open_ap, on_factory_reset=_factory_reset, device_path=device_path)
+    run(on_open_ap=_open_ap_window, on_factory_reset=_factory_reset, device_path=device_path)
 
 
 if __name__ == "__main__":
