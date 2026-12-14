@@ -732,3 +732,63 @@ documented bug has recurred. The generic CLI wrapper text had already
 cost three real mitigations' worth of attention on this exact string;
 this time, five minutes with `journalctl -u NetworkManager` settled it
 instead of a fourth guess.
+
+## Starting a button prototype on its own branch (`feature/button-instead-of-pin`)
+
+With the `.deb`/systemd path fully validated, picked up the
+button-instead-of-PIN exploration docs/ARCHITECTURE.md section 6 item
+8 already called for as future work, on a separate branch rather than
+touching the PIN flow that is already working and already has real
+hardware evidence behind it.
+
+`device/button_listener.py` reads raw keyboard events (`evdev`) for a
+held F12 as a development-only stand-in for a real GPIO button,
+neither this sandbox nor the test laptop has one wired up. Chose F12
+over the laptop's own power button: hijacking the real power button for
+a demo carries a real risk (an accidental suspend/shutdown) for no
+benefit, since the duration-classification logic this is actually
+proving out does not care which key or GPIO line it is reading.
+
+`classify_press()` (a pure function: duration in, "open_ap" /
+"factory_reset" / `None` out) and `iter_actions()` (turns a raw
+key-down/key-up event stream into a sequence of those actions,
+tolerant of autorepeat and of a key-up with no matching key-down) have
+no dependency on `evdev` or real hardware at all, so
+`tests/test_button_listener.py` covers both fully without anything
+installed beyond what the rest of the suite already needs; only
+`run()`/`main()`, which open a real input device, import `evdev`, and
+only when actually called.
+
+Caught, and fixed, before it ever ran against real hardware: the
+first draft of the "open AP" action called `start_access_point()` on a
+second, independent `ProvisioningSession` object (this prototype's own
+process has no access to app.py's in-memory session). That call
+generates a fresh random AP password on whichever object it runs
+against; calling it from a second process would have overwritten the
+real, already-running AP's connection profile with a password nobody
+had ever seen printed anywhere, silently locking out the technician
+already looking at the old one. Caught by re-reading what
+`start_access_point()` actually does, not by testing on real hardware.
+Fixed by adding `NetworkManager.is_connection_active()` and making the
+open-AP action a true no-op check-and-log instead: today's scope is
+proving the duration logic, not yet rebuilding the
+always-on-AP-at-startup behavior the real "AP only during the button
+window" design in section 6 calls for, so there was no safe action to
+take here beyond confirming the AP is already up. `is_connection_active()`
+itself had the same near-miss `connection show` output check this
+project has now hit twice: an early version used `"activated" in
+result.stdout.lower()`, which also matches `"deactivated"`; fixed to an
+exact match before it ever shipped, caught by its own test, not by luck.
+
+`factory_reset()` on `ProvisioningSession`, and `NetworkManager.delete_connection()`
+it's built on, duplicate `scripts/factory_reset.sh`'s three steps in
+Python rather than sharing code with it: the script runs standalone
+via `sudo` from a terminal, this runs inside a long-lived process. Each
+side stays independently tested rather than unified.
+
+Not yet run against real hardware: a real GPIO button, or even F12 on
+the actual Ubuntu laptop. The logic itself (`classify_press`,
+`iter_actions`) is proven by its own tests regardless of what reads the
+events; what is not yet proven is `evdev` actually finding and reading
+this laptop's keyboard device correctly as root, the same privilege
+level every nmcli call elsewhere in this project already needs.

@@ -693,6 +693,23 @@ Changes that would be needed:
    `teton-provisioning.service` itself, rather than code living inside
    the service it is meant to reset.
 
+   **Update:** `device/button_listener.py`, on the `feature/button-instead-of-pin`
+   branch, is a first prototype of exactly this: a small, separate
+   process (not code inside `app.py`/`provisioning_session.py`'s own
+   lifecycle, for the reason above), using a held keyboard key as a
+   development-only stand-in for the real GPIO button this sandbox and
+   the test laptop both lack. Its duration-classification logic (3s
+   vs. 6s+) is fully unit-tested with no hardware involved
+   (`tests/test_button_listener.py`); the factory-reset action it
+   triggers is real, calling the same `ProvisioningSession.factory_reset()`
+   this document's item 8 describes, plus a `systemctl restart` of
+   `teton-provisioning.service`, the in-process equivalent of
+   `scripts/factory_reset.sh`'s own last step. Not yet run against a
+   real GPIO button, and not merged into the PIN-based submission on
+   `master`: see that branch for status, and this project's
+   `docs/DEVELOPMENT_LOG.md` for what has and has not actually been
+   validated on real hardware so far.
+
    This also feeds directly into item 3's fleet audit trail: "device
    #137 was factory reset at 14:32 by a technician" is exactly the kind
    of event that reporting path would need to carry to Smith, alongside
