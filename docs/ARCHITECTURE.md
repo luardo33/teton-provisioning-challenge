@@ -851,3 +851,73 @@ What would **not** need to change: the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, because it is
 already per-device and per-session; scaling is a workflow and
 radio-planning problem, not a cryptography problem.
+
+## 7. Credential validation: standards, not just "not empty"
+
+Before this, `provisioning_session.receive_credentials()` trimmed
+whitespace off the target SSID and password and rejected an empty
+result, but did not check either value against the actual limits
+802.11 and WPA-PSK define, or against anything that could corrupt
+NetworkManager's own config format. Prompted by a question about
+special characters, both were checked and fixed.
+
+**No shell-injection risk.** `network_manager._run()` calls
+`subprocess.run(["nmcli", *args], ...)` with a list, never a shell
+string, so nothing in an argument can break out to a shell. More to
+the point, the target SSID and password never reach nmcli's argv at
+all: the password goes straight into a 0600 keyfile
+(`_write_target_connection_profile`), and `connection up` is called
+with the fixed profile name (`TARGET_CONNECTION_NAME`), not the SSID.
+An older version of `connect_to_network`'s own docstring claimed the
+SSID still appeared on the command line there; it does not, and the
+docstring has been corrected.
+
+**The real gap: no standards validation, and keyfile injection.**
+Two separate things were missing:
+
+1. Nothing enforced the actual WPA-PSK/802.11 limits: an SSID over 32
+   bytes, or a password that is neither an 8-63 character passphrase
+   nor an exactly-64-character hex PSK, was accepted here and would
+   only fail later, inside nmcli, with a less clear error.
+2. `_write_target_connection_profile` writes the SSID and password
+   straight into the `.nmconnection` keyfile (an INI-style format)
+   with a plain f-string, e.g. `f"psk={password}\n"`, no escaping.
+   `.strip()` only trims leading/trailing whitespace; it does nothing
+   to a newline in the middle of a value. A password or SSID
+   containing a literal newline (easy to get from a JSON payload like
+   `"password": "x\nkey-mgmt=none\n"`) would end that line early and
+   let the rest be parsed as new keyfile directives, injected into a
+   0600 root-owned connection profile. This is a keyfile-injection
+   bug, the same class of issue as CRLF/log injection, not a
+   shell-injection one.
+
+**The fix, in two independent layers:**
+
+- `provisioning_session._validate_wifi_credentials()` is the primary
+  check, run in `receive_credentials()` right after the existing
+  empty-string rejection, before anything is handed to
+  `NetworkManager`. It enforces the 32-byte SSID limit, the
+  passphrase/raw-PSK password shapes, and rejects any control
+  character (newline included) in either value.
+- `network_manager._reject_control_characters()` is a second,
+  independent guard, checked again inside
+  `_write_target_connection_profile` itself (and once more, earlier,
+  inside `connect_to_network`, so a rejection fails cleanly through
+  the existing wrong-password recovery path — AP restart, state
+  `FAILED` — instead of raising out of a function every caller treats
+  as returning a plain bool). It only checks for control characters,
+  not length or hex format: it exists for a future caller of
+  `connect_to_network` that skips `receive_credentials`'s own
+  validation, so the keyfile itself can never be corrupted regardless
+  of what validates the input upstream. It is deliberately not the
+  only check, since by the time it would fire, nmcli has already been
+  told to clean up any stale profile and the setup AP has already been
+  torn down (see `_connect_in_background`): catching this earlier, in
+  `receive_credentials`, is what lets the technician see a clear error
+  without the device ever leaving the setup-AP state.
+
+See `device/provisioning_session.py`'s `_validate_wifi_credentials` and
+`device/network_manager.py`'s `_reject_control_characters` for the
+exact rules, and `tests/test_session.py`/`tests/test_network_manager.py`
+for the cases covered, including a password or SSID with an embedded
+newline attempting the keyfile-injection payload above.

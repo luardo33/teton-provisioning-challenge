@@ -1274,3 +1274,67 @@ See `docs/ARCHITECTURE.md` section 8 for the threat-model update
 it to stay sound: the fingerprint check, and the provisioned-gate and
 single-client-limit fixes already in place) and `docs/BUTTON_TESTING.md`
 for the pairing banner's updated expected output.
+
+## Credential validation: a real keyfile-injection gap found asking about special characters
+
+Prompted by a straightforward question after the button/PIN work above
+was done: does anything limit special characters in the target Wi-Fi
+SSID or password? `receive_credentials()` only ever trimmed whitespace
+and rejected an empty result; it never checked either value against
+the actual 802.11/WPA-PSK limits (32-byte SSID, 8-63 character
+passphrase or 64 hex-character raw PSK).
+
+Checked first whether this was a shell-injection risk: it is not.
+`network_manager._run()` calls `subprocess.run(["nmcli", *args], ...)`
+with a list, never a shell string, and the target SSID/password never
+reach nmcli's argv at all (the password goes into a 0600 keyfile;
+`connection up` uses the fixed profile name, not the SSID). While
+checking that, found that `connect_to_network`'s own docstring still
+claimed the SSID appeared on that command line — stale, now corrected.
+
+The real gap was elsewhere: `_write_target_connection_profile` writes
+the SSID and password straight into the `.nmconnection` keyfile (an
+INI-style format) with a plain f-string (`f"psk={password}\n"`), no
+escaping. `.strip()` trims the ends of a value, not the middle, so a
+password or SSID containing a literal newline (trivial from a JSON
+payload, e.g. `"password": "x\nkey-mgmt=none\n"`) would end that line
+early and let the rest be parsed as new keyfile directives, injected
+into a 0600 root-owned connection profile — a keyfile-injection bug,
+the same class as CRLF/log injection, not a shell-exploit one.
+
+**Fixed in two independent layers**, same reasoning as the rest of this
+project's defense-in-depth choices (see the single-client-limit and
+provisioned-marker fixes earlier in this log):
+
+- `provisioning_session._validate_wifi_credentials()`, the primary
+  check, run in `receive_credentials()` right after the existing
+  empty-string rejection. Enforces the 32-byte SSID limit, the
+  passphrase/raw-PSK password shapes, and rejects any control
+  character, newline included, in either value, before anything is
+  handed to `NetworkManager` at all.
+- `network_manager._reject_control_characters()`, a second guard
+  inside `_write_target_connection_profile` itself (and checked again,
+  earlier, inside `connect_to_network`, so a rejection returns a plain
+  `False` through the existing wrong-password recovery path — AP
+  restart, state `FAILED` — rather than raising out of a function every
+  caller treats as returning bool). This one only checks for control
+  characters, not length or hex format, and exists for a future caller
+  that reaches `connect_to_network` directly without going through
+  `receive_credentials`'s validation: the keyfile itself can never be
+  corrupted regardless of what validates the input upstream.
+
+12 new tests added across `tests/test_session.py` and
+`tests/test_network_manager.py`, including both the standards cases
+(too-long SSID, too-short/too-long password, the 64-hex-character raw
+PSK format accepted, a 64-character non-hex password rejected) and the
+keyfile-injection case itself (a password or SSID with an embedded
+newline, asserting it is rejected before any file is written and
+before `connect_to_network` ever calls into nmcli). Three existing
+tests that used placeholder passwords shorter than the real 8-character
+WPA-PSK minimum (`"wrong"`, `"y"`, `"hunter2"`) were updated to
+valid-length placeholders; none of those tests were about credential
+format, so this is a test-data fix, not a behavior change. Full suite:
+251 passing (was 239).
+
+See `docs/ARCHITECTURE.md` section 7 for the write-up of both checks
+and why they are layered this way.
