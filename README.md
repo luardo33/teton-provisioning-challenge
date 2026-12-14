@@ -447,6 +447,22 @@ technician rejoined and resubmitted, and the second attempt succeeded.
 Left in rather than trimmed out, since it is a real example of the
 failure path working as designed, not just the happy path.
 
+`evidence/real-hardware-deb-systemd-join-20261214-0817.log` is the same
+kind of real run, this time through the `.deb`/`systemd` path end to
+end rather than a manual `python3 app.py`: `scripts/build_deb.sh`'s
+`postinst` auto-detected `wlo1` and started the service itself, with no
+`systemctl enable --now` typed by hand. It also shows the exact same
+`Secrets were required, but not provided` message on the first attempt,
+this time confirmed (by also reading `journalctl -u NetworkManager` for
+the same window) to be a genuinely wrong Wi-Fi password, not the known
+timing race. The device's fallback handled it identically either way:
+AP back up, technician retried with the password typed carefully, and
+the second attempt joined, wrote the provisioned marker, and the
+service exited with `systemd[1]: teton-provisioning.service: Deactivated
+successfully.` and `status=0/SUCCESS`. See `docs/ARCHITECTURE.md`
+section 4 for why the two failure causes look identical from `nmcli`'s
+own CLI output and why that is fine for how `FAILED` is handled.
+
 The simulated-demo runs (`evidence/demo-run-*.log`) exercise the same
 protocol end to end, encryption included, with no real Wi-Fi hardware
 needed, see "Quick start" above.

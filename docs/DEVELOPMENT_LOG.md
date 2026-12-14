@@ -687,3 +687,48 @@ and `test_postinst_does_not_start_the_service_without_real_systemd` in
 `tests/test_build_deb_script.py`, using a second fake command on
 `PATH` (`systemctl`, logging every call it receives) alongside the
 existing fake `nmcli`.
+
+## Validated on real hardware, and a real misdiagnosis caught along the way
+
+Ran the full `.deb`/`systemd` cycle on the real device right after the
+two features above: `sudo apt purge`, `sudo ./scripts/factory_reset.sh`,
+rebuild, reinstall. `postinst` detected `wlo1` and started the service
+on its own, with nobody typing `systemctl enable --now`. First join
+attempt failed with the same `Secrets were required, but not provided`
+message documented three times already as the nmcli timing race, so the
+immediate assumption was that it had recurred a fourth time.
+
+It had not. Reading `journalctl -u NetworkManager` for the exact
+failure window (`07:57:55` to `07:58:10`) showed something the `nmcli`
+CLI output alone never surfaces: `connection 'teton-target-network' has
+security, and secrets exist. No new secrets needed`, followed by a
+normal WPA handshake attempt, which then failed with `psk mismatch
+reported by supplicant, asking for new key`. That is a plain wrong
+password, not a timing race at all: the secret was found and used fine,
+it just did not match the real access point. `nmcli`'s own wrapper text
+for "the handshake rejected my secret, and nobody is around to give me
+a corrected one" happens to read identically to "the keyfile's secret
+was not visible yet", which is the whole reason this got mistaken for
+the known race on first read.
+
+The retry-then-restart-the-AP fallback in `provisioning_session.py`
+handles both cases the same way regardless, by design, so nothing
+needed changing there. What is now documented, in
+`docs/ARCHITECTURE.md` section 4, is that this ambiguity exists and
+that it is fine: a wrong password just fails again the same way until
+corrected, which is correct behavior, not a second bug hiding behind
+the first one. Retyping the real password carefully on the second
+attempt joined immediately
+(`evidence/real-hardware-deb-systemd-join-20261214-0817.log`):
+`Cleared stale DHCP lease database for wlo1`, `Connected to target
+network, ip=192.168.1.27`, `Wrote provisioned marker`, and
+`systemd[1]: teton-provisioning.service: Deactivated successfully.`
+with `status=0/SUCCESS` on `systemctl status`, closing out this same
+process's lifetime from first failed attempt to clean exit.
+
+Lesson worth keeping for next time a familiar-looking error shows up:
+check the lower-level daemon's own log before assuming a previously
+documented bug has recurred. The generic CLI wrapper text had already
+cost three real mitigations' worth of attention on this exact string;
+this time, five minutes with `journalctl -u NetworkManager` settled it
+instead of a fourth guess.

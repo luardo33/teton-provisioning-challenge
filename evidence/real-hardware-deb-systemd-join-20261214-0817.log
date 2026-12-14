@@ -1,0 +1,82 @@
+ubuntu@ubuntu:~$ sudo journalctl -u teton-provisioning.service --no-pager -n 60
+Dec 14 07:57:42 ubuntu python3[43210]: 2026-12-14 07:57:42,544 INFO teton.network_manager: Stopping temporary AP
+Dec 14 07:57:42 ubuntu python3[43210]: 2026-12-14 07:57:42,765 INFO teton.network_manager: Cleared stale DHCP lease database for wlo1
+Dec 14 07:57:42 ubuntu python3[43210]: 2026-12-14 07:57:42,765 INFO teton.network_manager: Joining target network on interface=wlo1
+Dec 14 07:57:52 ubuntu python3[43210]: 2026-12-14 07:57:52,678 ERROR teton.network_manager: nmcli failed: Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.
+Dec 14 07:57:52 ubuntu python3[43210]: Error: Connection activation failed: Secrets were required, but not provided
+Dec 14 07:57:52 ubuntu python3[43210]: Hint: use 'journalctl -xe NM_CONNECTION=78e73b00-0fbb-3d9f-bb74-593ae8672a86 + NM_DEVICE=wlo1' to get more details.
+Dec 14 07:57:52 ubuntu python3[43210]: 2026-12-14 07:57:52,678 INFO teton.network_manager: Join failed with nmcli reporting the secret as missing right after a reload, waiting 5s before retrying once (known real-hardware timing issue, see docs/DEVELOPMENT_LOG.md)
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 ERROR teton.network_manager: nmcli failed: Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.
+Dec 14 07:58:02 ubuntu python3[43210]: Error: Connection activation failed: Secrets were required, but not provided
+Dec 14 07:58:02 ubuntu python3[43210]: Hint: use 'journalctl -xe NM_CONNECTION=78e73b00-0fbb-3d9f-bb74-593ae8672a86 + NM_DEVICE=wlo1' to get more details.
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 ERROR teton.network_manager: Failed to join target network: Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' and nmcli cannot ask without '--ask' option.
+Dec 14 07:58:02 ubuntu python3[43210]: Error: Connection activation failed: Secrets were required, but not provided
+Dec 14 07:58:02 ubuntu python3[43210]: Hint: use 'journalctl -xe NM_CONNECTION=78e73b00-0fbb-3d9f-bb74-593ae8672a86 + NM_DEVICE=wlo1' to get more details.
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 ERROR teton.session: Failed to join target ssid=Bunkeren
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 INFO teton.session: Restarting setup AP Teton-Setup-589b6769 so the technician can retry
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 INFO teton.network_manager: Setup AP limited to a single connected device (dhcp-lease-max=1)
+Dec 14 07:58:02 ubuntu python3[43210]: 2026-12-14 07:58:02,325 INFO teton.network_manager: Starting temporary AP ssid=Teton-Setup-589b6769 on interface=wlo1
+Dec 14 07:58:07 ubuntu python3[43210]: 2026-12-14 07:58:07,588 INFO teton.network_manager: Captive-portal DNS hijack already correct for 10.42.0.1, no restart needed
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,243 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,244 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:15] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,855 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,855 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:15] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,975 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:15 ubuntu python3[43210]: 2026-12-14 07:58:15,976 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:15] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 07:58:27 ubuntu python3[43210]: 2026-12-14 07:58:27,807 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:27 ubuntu python3[43210]: 2026-12-14 07:58:27,808 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:27] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 07:58:28 ubuntu python3[43210]: 2026-12-14 07:58:28,507 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:28 ubuntu python3[43210]: 2026-12-14 07:58:28,508 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:28] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 07:58:28 ubuntu python3[43210]: 2026-12-14 07:58:28,620 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 07:58:28 ubuntu python3[43210]: 2026-12-14 07:58:28,621 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:28] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:46 ubuntu python3[43210]: 2026-12-14 08:15:46,241 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 08:15:46 ubuntu python3[43210]: 2026-12-14 08:15:46,242 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:46] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:47 ubuntu python3[43210]: 2026-12-14 08:15:47,343 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 08:15:47 ubuntu python3[43210]: 2026-12-14 08:15:47,344 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:47] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:47 ubuntu python3[43210]: 2026-12-14 08:15:47,485 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 08:15:47 ubuntu python3[43210]: 2026-12-14 08:15:47,486 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:47] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,165 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET / HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,184 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,184 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,207 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /style.css HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,232 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /vendor/nacl-fast.min.js HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,263 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /form_validation.js HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,288 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /app.js HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,315 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,316 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /hotspot-detect.html HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,327 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /api/pair HTTP/1.1" 200 -
+Dec 14 08:15:49 ubuntu python3[43210]: 2026-12-14 08:15:49,382 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /api/status HTTP/1.1" 200 -
+Dec 14 08:17:15 ubuntu python3[43210]: 2026-12-14 08:17:15,246 INFO teton.session: PIN accepted, decrypting submitted credentials
+Dec 14 08:17:15 ubuntu python3[43210]: 2026-12-14 08:17:15,247 INFO teton.session: Credentials received for target ssid=Bunkeren
+Dec 14 08:17:15 ubuntu python3[43210]: 2026-12-14 08:17:15,248 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:17:15] "POST /api/provision HTTP/1.1" 200 -
+Dec 14 08:17:15 ubuntu python3[43210]: 2026-12-14 08:17:15,748 INFO teton.network_manager: Stopping temporary AP
+Dec 14 08:17:16 ubuntu python3[43210]: 2026-12-14 08:17:16,004 INFO teton.network_manager: Cleared stale DHCP lease database for wlo1
+Dec 14 08:17:16 ubuntu python3[43210]: 2026-12-14 08:17:16,004 INFO teton.network_manager: Joining target network on interface=wlo1
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.session: Connected to target network, ip=192.168.1.27
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.session: Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.app: Provisioning succeeded, exiting in 5s so the last status poll can land
+Dec 14 08:17:27 ubuntu python3[43210]: 2026-12-14 08:17:27,200 INFO teton.app: Shutting down, provisioning is done for this boot
+Dec 14 08:17:27 ubuntu python3[43210]: 2026-12-14 08:17:27,775 INFO teton.app: Provisioning service stopped
+Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Deactivated successfully.
+Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Consumed 1.946s CPU time over 26min 42.657s wall clock time, 34.6M memory peak.
+ubuntu@ubuntu:~$ sudo systemctl status teton-provisioning.service
+○ teton-provisioning.service - Teton Device Wi-Fi provisioning server
+     Loaded: loaded (/usr/lib/systemd/system/teton-provisioning.service; enabled; preset: enabled)
+     Active: inactive (dead) since Mon 2026-12-14 08:17:27 UTC; 1min 8s ago
+   Duration: 26min 42.657s
+ Invocation: be1af24fef854f9f8d6334f173675359
+    Process: 43210 ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/app.py (code=exited, status=0/SUCCESS)
+   Main PID: 43210 (code=exited, status=0/SUCCESS)
+   Mem peak: 34.6M
+        CPU: 1.946s
+
+Dec 14 08:17:15 ubuntu python3[43210]: 2026-12-14 08:17:15,748 INFO teton.network_manager: Stopping temporary AP
+Dec 14 08:17:16 ubuntu python3[43210]: 2026-12-14 08:17:16,004 INFO teton.network_manager: Cleared stale DHCP lease database for wlo1
+Dec 14 08:17:16 ubuntu python3[43210]: 2026-12-14 08:17:16,004 INFO teton.network_manager: Joining target network on interface=wlo1
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.session: Connected to target network, ip=192.168.1.27
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.session: Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
+Dec 14 08:17:22 ubuntu python3[43210]: 2026-12-14 08:17:22,199 INFO teton.app: Provisioning succeeded, exiting in 5s so the last status poll can land
+Dec 14 08:17:27 ubuntu python3[43210]: 2026-12-14 08:17:27,200 INFO teton.app: Shutting down, provisioning is done for this boot
+Dec 14 08:17:27 ubuntu python3[43210]: 2026-12-14 08:17:27,775 INFO teton.app: Provisioning service stopped
+Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Deactivated successfully.
+Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Consumed 1.946s CPU time over 26min 42.657s wall clock time, 34.6M memory peak.

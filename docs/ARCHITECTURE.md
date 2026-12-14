@@ -297,6 +297,24 @@ stateDiagram-v2
     CONNECTED --> [*]
 ```
 
+Worth being explicit about `CONNECTING -> FAILED`: real hardware showed
+that `nmcli`'s own stderr text for that transition is ambiguous. `nmcli
+... Secrets were required, but not provided` is the exact message both
+for a known NetworkManager timing race (the secret genuinely present on
+disk, but not yet visible to NM right after a delete-and-rewrite of the
+same keyfile, see `docs/DEVELOPMENT_LOG.md`) and for a plain wrong
+password, confirmed by cross-referencing `journalctl -u NetworkManager`
+for the same window: the real failure there was `psk mismatch reported
+by supplicant`, a normal WPA 4-way-handshake rejection, nothing to do
+with timing at all. The code cannot reliably tell these two apart from
+`nmcli`'s CLI output alone, which is why `FAILED` always does the same
+thing regardless: restart the setup AP and let the technician retry
+with the AP's own fallback, rather than trying to guess which of the
+two happened and respond differently. A wrong password then simply
+fails again the same way until corrected, which is the correct
+behavior, not a bug, even though the retry message that logs it still
+says "known real-hardware timing issue" either way.
+
 `device/provisioning_session.py` is the single place this logic lives;
 both the Flask HTTP server (`device/app.py`) and the automated tests
 (`tests/test_session.py`) drive it the same way, so the protocol logic
