@@ -404,3 +404,63 @@ finishes. Listing SSH as equivalent to serial or HDMI overstated it;
 corrected in both files to say SSH only applies if the device already
 has some other network path up, independent of the Wi-Fi being
 provisioned.
+
+## First real end-to-end join through systemd: the process never actually exited
+
+With the buffering fix above in place, the pairing banner showed up
+correctly, a real phone joined the AP, submitted real facility Wi-Fi
+credentials (SSID `Bunkeren`), and the device joined that real network,
+confirmed both in the log (`Connected to target network,
+ip=192.168.1.27`) and in Ubuntu's own network indicator showing Wi-Fi
+connected to `Bunkeren`. The provisioned marker was written. The log
+even showed `Provisioning succeeded, exiting in 5s...` followed by
+`Shutting down, provisioning is done for this boot`. But
+`systemctl status` several minutes later still showed
+`Active: active (running)`, same PID, no `Provisioning service
+stopped` line ever logged: the process never actually exited.
+
+`sudo py-spy dump --pid <pid>` on the still-running process pinpointed
+it exactly: `Thread-2 (_exit_after_success)` was blocked inside
+`socketserver.BaseServer.shutdown()`'s internal wait, called on the
+captive-portal server (`app.py:320`, the first of the two `shutdown()`
+calls in `_exit_after_success`, so `main_server.shutdown()` right after
+it was never even reached). The captive-portal server's own serving
+thread, `Thread-1 (_run_server)`, was not idle in `select()` waiting
+for a new connection; it was deep inside handling one already-accepted
+connection, blocked on a plain `socket.readinto()` with no timeout.
+`BaseServer.shutdown()` only returns once the `serve_forever()` loop
+gets back to its own `select()` call to notice the shutdown flag, and a
+single-threaded werkzeug server stuck mid-request can never get there
+on its own.
+
+The idle connection almost certainly came from the phone's own OS
+periodically re-polling the captive-portal endpoint in the background,
+the exact behavior this endpoint exists to be probed by, sometimes over
+a connection left open rather than closed between checks.
+
+Reproduced directly (not just inferred from the trace): a tiny test
+script opening a real idle socket to a plain `make_server()` instance
+and calling `shutdown()` from another thread never returns within 5s;
+the same script using a request handler with `timeout = 1` returns
+immediately once the idle connection is dropped. `demo.sh` never
+exercised this at all: it always force-kills `app.py` after each run
+(`kill $SERVER_PID`) rather than waiting for the exit-on-success path
+to finish on its own, so tonight was the first time anyone actually
+observed whether this self-exit works, and the first time with an
+actual phone involved rather than a scripted client that closes its
+connections.
+
+Fixed with `device.app._TimeoutWSGIRequestHandler`, a
+`WSGIRequestHandler` subclass with `timeout = 10`, passed as
+`request_handler=` to both `make_server()` calls (the captive portal
+and the main HTTPS server, which was never observed to hang but faces
+the identical risk from a phone's own `/api/status` polling holding a
+connection open). `http.server.BaseHTTPRequestHandler` already catches
+the resulting `TimeoutError` on an idle connection and closes it,
+which is all `serve_forever()` needs to cycle back and notice
+`shutdown()` was called. Covered by a new
+`test_server_shutdown_does_not_hang_on_an_idle_connection` in
+`tests/test_app.py`, which opens a real idle socket against a real
+server, the same situation, and fails (confirmed by temporarily running
+it against a server with no timeout handler) if shutdown ever hangs
+again.

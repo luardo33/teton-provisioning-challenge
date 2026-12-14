@@ -60,7 +60,7 @@ import threading
 import time
 
 from flask import Flask, jsonify, request, send_from_directory
-from werkzeug.serving import make_server
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 from provisioning_session import ProvisioningSession
 
@@ -258,6 +258,27 @@ def api_debug_pin():
     return jsonify({"pin": session.pin_for_testing()})
 
 
+class _TimeoutWSGIRequestHandler(WSGIRequestHandler):
+    """Same request handler werkzeug uses by default, with one addition:
+    an idle-read timeout on each accepted connection.
+
+    Caught on real hardware: a phone's own OS keeps re-polling a
+    captive-portal endpoint in the background to notice when it should
+    drop the "sign in to network" prompt, sometimes over a connection it
+    leaves open rather than one it closes between checks. Without a
+    timeout, this server's single serving thread can be sitting inside a
+    blocking read on that one idle connection indefinitely (not making
+    the request fail, just never returning), which leaves no opportunity
+    for its serve_forever() loop to ever notice a shutdown() request and
+    exit, in turn leaving _exit_after_success's shutdown() call (which
+    waits for exactly that) blocked forever too. http.server's own
+    handle_one_request() already catches a TimeoutError on this
+    connection and closes it, which is enough for the loop to cycle and
+    actually see the shutdown flag. See docs/DEVELOPMENT_LOG.md."""
+
+    timeout = 10
+
+
 def _run_server(server, name: str) -> None:
     """Runs a werkzeug server's blocking serve_forever() loop in its own
     background thread, until something calls server.shutdown() (see
@@ -286,7 +307,9 @@ def _start_captive_portal(host: str, pairing, secure_url: str):
 
     captive_app = captive_portal.build_app(pairing, secure_url)
     try:
-        captive_server = make_server(host, CAPTIVE_PORT, captive_app)
+        captive_server = make_server(
+            host, CAPTIVE_PORT, captive_app, request_handler=_TimeoutWSGIRequestHandler
+        )
     except OSError as exc:
         logger.warning("Could not start captive-portal HTTP listener on port %d: %s", CAPTIVE_PORT, exc)
         return None
@@ -371,7 +394,7 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    main_server = make_server(host, port, app, ssl_context=ctx)
+    main_server = make_server(host, port, app, ssl_context=ctx, request_handler=_TimeoutWSGIRequestHandler)
 
     if EXIT_ON_SUCCESS:
         threading.Thread(

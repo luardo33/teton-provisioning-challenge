@@ -177,6 +177,54 @@ def _make_test_server():
     return server, thread
 
 
+def test_server_shutdown_does_not_hang_on_an_idle_connection(monkeypatch):
+    """Caught on real hardware: a phone's OS periodically re-polls a
+    captive-portal endpoint in the background, sometimes leaving the
+    connection open between checks rather than closing it. The tests
+    above only ever call shutdown() with no client ever connected, so
+    the server's serve_forever() loop is always idle in select(),
+    immediately ready to notice the shutdown flag; that is exactly why
+    they did not catch this. With a real idle connection open and no
+    read timeout on the request handler, this server's one serving
+    thread sits blocked inside a read on that connection forever, so its
+    serve_forever() loop never gets back to select() to notice
+    shutdown() was called, and _exit_after_success's call to it (which
+    waits for exactly that) hangs forever too, see
+    device.app._TimeoutWSGIRequestHandler and
+    docs/DEVELOPMENT_LOG.md. This reproduces that exact situation with a
+    raw idle socket and proves shutdown() still returns."""
+    monkeypatch.setattr(app_module._TimeoutWSGIRequestHandler, "timeout", 1)
+
+    stub_app = Flask("teton-test-stub")
+
+    @stub_app.get("/")
+    def _root():
+        return "ok"
+
+    server = make_server("127.0.0.1", 0, stub_app, request_handler=app_module._TimeoutWSGIRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    idle_socket = socket.create_connection(server.server_address)
+    try:
+        time.sleep(0.2)  # let the server actually accept it before shutdown races it
+
+        shutdown_done = threading.Event()
+
+        def _shutdown():
+            server.shutdown()
+            shutdown_done.set()
+
+        shutdown_thread = threading.Thread(target=_shutdown, daemon=True)
+        shutdown_thread.start()
+        shutdown_thread.join(timeout=5)
+        assert shutdown_done.is_set(), "server.shutdown() hung on an idle connection"
+    finally:
+        idle_socket.close()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_exit_after_success_waits_for_the_connected_event_before_shutting_down():
     session = ProvisioningSession(interface="wlan0", simulate=True)
     main_server, main_thread = _make_test_server()
