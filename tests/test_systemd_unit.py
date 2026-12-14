@@ -1,19 +1,22 @@
 """
 Guards against the shipped systemd/teton-provisioning.service file
-silently losing the one thing it exists for (Restart=on-failure) or
-breaking its own syntax in a future edit. Not application code, but a
-real repo artifact a technician will actually install, so it gets the
-same "a test has to exist and actually run" treatment as everything
-else (see CLAUDE.md's quality gates).
+silently losing the properties that actually make it work as this
+branch's one always-on unit (Restart=always, no ConditionPathExists=
+gating it to only unprovisioned devices, an ExecStart pointing at
+button_listener.py, not app.py directly) or breaking its own syntax in
+a future edit. An earlier version of this branch packaged a second,
+separate always-on watcher unit with its own test file for these same
+properties; both were folded into this one unit and this one test
+file when button_listener.py became the thing systemd itself starts,
+see docs/DEVELOPMENT_LOG.md. Not application code, but a real repo
+artifact a technician will actually install, so it gets the same "a
+test has to exist and actually run" treatment as everything else (see
+CLAUDE.md's quality gates).
 """
 
 import os
 import shutil
 import subprocess
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
-import provisioning_session  # noqa: E402
 
 UNIT_PATH = os.path.join(os.path.dirname(__file__), "..", "systemd", "teton-provisioning.service")
 ENV_EXAMPLE_PATH = os.path.join(
@@ -35,18 +38,38 @@ def test_unit_file_exists():
     assert os.path.isfile(UNIT_PATH)
 
 
-def test_restarts_on_failure():
-    """The actual point of this file. If this line is ever removed by
-    accident in a future edit, the service silently stops restarting
-    itself on a crash, which is the whole reason it exists."""
+def test_restarts_always_not_just_on_failure():
+    """button_listener.run() (this unit's own ExecStart) only ever
+    returns by crashing or losing its input device; there is no clean
+    "done, exit 0" case to not-restart-after the way a one-shot
+    provisioning attempt used to have. Restart=on-failure would still
+    restart on a crash, but would also silently NOT restart on a clean
+    exit, leaving the device with no button watcher at all and no
+    obvious symptom until someone tries the button and nothing
+    happens."""
     unit = _read_unit()
-    assert "Restart=on-failure" in unit
+    assert "Restart=always" in unit
+    assert "Restart=on-failure" not in unit
 
 
 def test_has_an_exec_start_and_an_install_target():
     unit = _read_unit()
     assert "ExecStart=" in unit
+    assert "button_listener.py" in unit
     assert "WantedBy=multi-user.target" in unit
+
+
+def test_is_not_gated_by_the_provisioned_marker():
+    """Regression guard for the one property that actually matters
+    here: this unit must start whether or not the device is already
+    provisioned, since its 6+s factory-reset action is the only way to
+    get an already-provisioned device back into setup mode from the
+    button (see docs/ARCHITECTURE.md section 6/7/8). A
+    ConditionPathExists= copied in from an earlier, provisioning-only
+    version of this unit would silently disable the button on every
+    already-provisioned device."""
+    unit = _read_unit()
+    assert "ConditionPathExists" not in unit
 
 
 def test_waits_for_networkmanager():
@@ -99,18 +122,6 @@ def test_interface_name_is_not_hardcoded_in_the_shipped_unit():
 def test_env_example_file_exists_and_documents_the_interface_variable():
     assert os.path.isfile(ENV_EXAMPLE_PATH)
     assert "TETON_WIFI_INTERFACE=" in _read_env_example()
-
-
-def test_only_starts_when_not_already_provisioned():
-    """The service must not relaunch the setup AP on every boot of an
-    already-provisioned device; see provisioning_session.py's
-    PROVISIONED_MARKER_PATH and scripts/factory_reset.sh. The path here
-    is necessarily a literal (systemd's Condition= directives cannot
-    read EnvironmentFile=/Environment=), so this test is what actually
-    catches the unit file and the Python default drifting apart."""
-    unit = _read_unit()
-    expected = f"ConditionPathExists=!{provisioning_session.DEFAULT_PROVISIONED_MARKER_PATH}"
-    assert expected in unit
 
 
 def test_systemd_itself_accepts_the_unit_file():

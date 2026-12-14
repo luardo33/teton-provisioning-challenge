@@ -58,7 +58,11 @@ def test_install_path_matches_the_units_own_placeholder():
     unit = _read_unit()
     assert f'INSTALL_PATH="{INSTALL_PATH}"' in script
     assert f"WorkingDirectory={INSTALL_PATH}/device" in unit
-    assert f"ExecStart=/usr/bin/python3 {INSTALL_PATH}/device/app.py" in unit
+    # button_listener.py, not app.py: this branch's one systemd unit is
+    # the always-on button watcher, which calls into app.py itself,
+    # in-process, only once the button is held (see
+    # systemd/teton-provisioning.service's own comments).
+    assert f"ExecStart=/usr/bin/python3 {INSTALL_PATH}/device/button_listener.py" in unit
 
 
 def test_marker_cleanup_on_purge_matches_the_real_default():
@@ -198,14 +202,12 @@ def test_postinst_never_overwrites_an_already_customized_interface(extracted_pos
     assert _read_interface(env_file) == "wlp3s0"
 
 
-def test_postinst_enables_the_button_watcher_under_real_systemd(extracted_postinst, tmp_path):
-    """feature/button-instead-of-pin branch: teton-provisioning.service
-    itself is deliberately NOT enabled/started here anymore (see
-    docs/DEVELOPMENT_LOG.md for why this postinst used to do that).
-    What gets enabled and started unconditionally now is the always-on
-    button watcher instead, so a technician does not have to run that
-    themselves either, matching the PDF's "usable by a non-developer"
-    constraint the same way the interface auto-detection does."""
+def test_postinst_enables_and_starts_the_service_under_real_systemd(extracted_postinst, tmp_path):
+    """feature/button-instead-of-pin branch: this one unit is both the
+    button watcher and the provisioning attempt, so postinst enables
+    and starts it unconditionally, the same way an earlier version of
+    this script enabled a separate always-on watcher unit, folded into
+    this one now (see docs/DEVELOPMENT_LOG.md)."""
     env_file = tmp_path / "teton-provisioning.env"
     env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
     bin_dir = tmp_path / "bin"
@@ -217,18 +219,17 @@ def test_postinst_enables_the_button_watcher_under_real_systemd(extracted_postin
 
     assert _read_interface(env_file) == "wlo1"
     calls = systemctl_log.read_text()
-    assert "enable --now teton-button-watcher.service" in calls
-    assert "enable --now teton-provisioning.service" not in calls
-    assert "The button watcher is enabled and" in result.stdout
+    assert "enable --now teton-provisioning.service" in calls
+    assert "installed and running" in result.stdout
     assert "journalctl -u teton-provisioning.service -f" in result.stdout
 
 
-def test_postinst_still_enables_the_button_watcher_even_with_an_ambiguous_interface(extracted_postinst, tmp_path):
-    """The button watcher does not depend on TETON_WIFI_INTERFACE being
-    right at all (it only matters for its own 6+s factory-reset action,
-    not for starting); an ambiguous interface must not stop it from
-    being enabled, or the button would not work on exactly the devices
-    that most need a clear message telling the technician to fix the
+def test_postinst_still_enables_the_service_even_with_an_ambiguous_interface(extracted_postinst, tmp_path):
+    """The service does not depend on TETON_WIFI_INTERFACE being right
+    at all to start (it only matters once the button is actually
+    pressed); an ambiguous interface must not stop it from being
+    enabled, or the button would not work on exactly the devices that
+    most need a clear message telling the technician to fix the
     interface first."""
     env_file = tmp_path / "teton-provisioning.env"
     env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
@@ -241,11 +242,11 @@ def test_postinst_still_enables_the_button_watcher_even_with_an_ambiguous_interf
 
     assert _read_interface(env_file) == "wlan0"
     calls = systemctl_log.read_text()
-    assert "enable --now teton-button-watcher.service" in calls
+    assert "enable --now teton-provisioning.service" in calls
     assert "Could not auto-detect a single Wi-Fi interface" in result.stdout
 
 
-def test_postinst_does_not_start_the_button_watcher_without_real_systemd(extracted_postinst, tmp_path):
+def test_postinst_does_not_start_the_service_without_real_systemd(extracted_postinst, tmp_path):
     """The existing sandbox/CI case: no fake systemctl at all, so
     postinst finds the real one later on PATH, whose
     is-system-running fails here. Must fall back to the manual
@@ -258,7 +259,7 @@ def test_postinst_does_not_start_the_button_watcher_without_real_systemd(extract
     result = _run_postinst(extracted_postinst, env_file, ["wlo1:wifi"], bin_dir)
 
     assert "installed." in result.stdout
-    assert "sudo systemctl enable --now teton-button-watcher.service" in result.stdout
+    assert "sudo systemctl enable --now teton-provisioning.service" in result.stdout
 
 
 def test_built_package_contains_the_expected_files(built_deb_path):
@@ -268,10 +269,9 @@ def test_built_package_contains_the_expected_files(built_deb_path):
     listing = result.stdout
     assert f".{INSTALL_PATH}/device/app.py" in listing
     assert "./lib/systemd/system/teton-provisioning.service" in listing
-    # feature/button-instead-of-pin branch: packaged alongside the
-    # provisioning service's own unit, see that file's own comments for
-    # why it has to be a separate unit.
-    assert "./lib/systemd/system/teton-button-watcher.service" in listing
+    # feature/button-instead-of-pin branch: this is now the unit's own
+    # ExecStart target (see systemd/teton-provisioning.service's own
+    # comments), not just an optional dev-prototype file alongside it.
     assert f".{INSTALL_PATH}/device/button_listener.py" in listing
     assert "./etc/teton-provisioning.env" in listing
     # configurator_web/static IS device/app.py's own STATIC_DIR (a

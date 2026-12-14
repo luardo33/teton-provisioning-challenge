@@ -1,25 +1,21 @@
 [Unit]
-Description=Teton Device Wi-Fi provisioning server
-# NetworkManager has to be up first: app.py's startup calls into nmcli
-# (via network_manager.py) to bring up the setup AP before it can serve
-# anything.
+Description=Teton Device provisioning and button watcher (feature/button-instead-of-pin branch: not part of the PIN-based submission on master)
+# NetworkManager has to be up first: nmcli calls (via network_manager.py)
+# are needed both to bring up the setup AP once a provisioning attempt
+# starts, and for the factory-reset action's connection cleanup.
 After=network.target NetworkManager.service
 Wants=NetworkManager.service
 
-# This service must only run while the device actually needs
-# provisioning: first boot with no saved facility-network credentials,
-# or right after a factory reset (see scripts/factory_reset.sh). Once
-# device/provisioning_session.py records a successful join by writing
-# this marker file, systemd skips starting the unit on every later
-# boot (logged as "skipped", not a failure) instead of relaunching the
-# setup AP on a device that is already on the real network. This path
-# is intentionally a literal value here, not an environment variable:
-# ConditionPathExists= is evaluated before EnvironmentFile=/Environment=
-# are applied to the service's own process, so it cannot read from
-# those. It must match provisioning_session.PROVISIONED_MARKER_PATH's
-# default exactly; tests/test_systemd_unit.py checks the two stay in
-# sync.
-ConditionPathExists=!/var/lib/teton-provisioning/provisioned
+# Deliberately no "only run while unprovisioned" condition on this
+# unit (unlike an earlier version of it, gated by the provisioned
+# marker's path): this process is now also the thing that watches for
+# the button on an already-provisioned device, the only way such a
+# device can ever be factory-reset back into setup mode (see
+# docs/ARCHITECTURE.md section 6/7/8). It must run on every boot,
+# provisioned or not, same reasoning as the always-on watcher an
+# earlier version of this branch packaged as a second, separate unit;
+# see docs/DEVELOPMENT_LOG.md for why that was folded into this one
+# instead.
 
 [Service]
 Type=simple
@@ -30,14 +26,21 @@ Type=simple
 # (a Yocto recipe, say), not something edited by hand per unit; this
 # placeholder is for the manual-install path this repo actually ships.
 WorkingDirectory=/opt/teton-provisioning-challenge/device
-ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/app.py
+
+# button_listener.py, not app.py: this unit's own process is now the
+# always-on button watcher, and it calls into app.py's start_attempt()
+# itself, in-process, only once the button is actually held 3-6s (see
+# device/button_listener.py's own top docstring). app.py itself is
+# still perfectly runnable standalone (`python3 app.py`,
+# scripts/demo.sh), just not what systemd starts here anymore.
+ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/button_listener.py
 
 # Standard practice for any Python process run under systemd, not
 # specific to this project: stdout is a pipe to journald here, never a
 # tty, so Python fully buffers it instead of flushing per line. Without
-# this, app.py's startup banner (the only place the setup AP's
-# password, fingerprint, and PIN are shown) can sit unflushed in the
-# buffer for as long as the process runs waiting for a configurator,
+# this, the pairing banner (the only place the setup AP's password,
+# fingerprint, and PIN are shown) can sit unflushed in the buffer for
+# as long as a provisioning attempt runs waiting for a configurator,
 # invisible in `journalctl` the whole time. Caught on real hardware the
 # first time this ran under systemd instead of an interactive terminal;
 # the print() calls themselves were also given flush=True as a second,
@@ -72,20 +75,26 @@ Environment=TETON_SIMULATE=0
 # by it. See docs/ARCHITECTURE.md section 6 for the rest of that story.
 EnvironmentFile=-/etc/teton-provisioning.env
 
-# nmcli needs root for most operations here, and so does binding the
-# captive-portal listener's port 80 (see README.md and
-# docs/ARCHITECTURE.md). Running as a dedicated non-root user with just
-# the specific capabilities/sudo rules nmcli and port 80 need would be
-# the right next step before a real fleet rollout; out of scope here,
-# same reasoning as the other production-hardening items already
-# tracked in docs/ARCHITECTURE.md.
+# nmcli needs root for most operations here, so does binding the
+# captive-portal listener's port 80 once an attempt starts, and so does
+# reading /dev/input for the button itself. Running as a dedicated
+# non-root user with just the specific capabilities/sudo rules these
+# need would be the right next step before a real fleet rollout; out
+# of scope here, same reasoning as the other production-hardening
+# items already tracked in docs/ARCHITECTURE.md.
 User=root
 
-# The actual point of this file: if app.py crashes (an unhandled
-# exception that escapes Flask's own handler, an OOM kill, anything),
-# systemd restarts it automatically instead of leaving the device
-# unreachable until someone notices and SSHes in to restart it by hand.
-Restart=on-failure
+# This process's own main loop (button_listener.run(), reading
+# /dev/input forever) has no clean "done, exit 0" case the way a
+# one-shot provisioning attempt used to: it only ever returns by
+# crashing or losing its input device. Restarting only on a crash
+# would also silently skip restarting after any other kind of clean
+# exit, leaving the device with no button watcher at all and no
+# obvious symptom until someone tries the button and nothing happens;
+# restarting unconditionally is what an earlier, separate always-on
+# watcher unit on this branch already used for the same reason, see
+# docs/DEVELOPMENT_LOG.md.
+Restart=always
 RestartSec=3
 
 [Install]
