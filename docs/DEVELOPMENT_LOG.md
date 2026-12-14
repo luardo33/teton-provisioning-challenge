@@ -1170,11 +1170,22 @@ started), two in `tests/test_app.py` confirming
 `_exit_after_ap_window_expires` calls it on timeout and does not call
 it on the already-connected early return. 243 tests passing.
 
-Not yet verified live. The real test in progress as this was written:
-a fresh AP opened on the real laptop, left alone deliberately for the
-full 5-minute window, against the pre-fix build, specifically to
-confirm the stale-but-joinable AP this entry describes actually
-happens on real hardware before the fix lands, not just in a unit
-test's idea of NetworkManager. The fix was built and shipped while
-that wait was already running, to be ready for the next rebuild once
-it's confirmed.
+Confirmed live, on the pre-fix build, before the fix had even been
+rebuilt and installed: a fresh AP opened on the real laptop, left
+alone deliberately for the full 5-minute window. The journal showed
+`No successful join within 300s, closing the setup AP` /
+`Provisioning attempt stopped`, and `nmcli connection show --active`
+a couple of minutes later still listed `teton-provisioning-ap` as
+active on `wlo1`. Not a unit test's idea of NetworkManager; the radio
+really was still up and joinable after the log line said otherwise.
+
+A second live test, against the fixed build after purge, reinstall,
+and a factory reset to clear the stale leftover connection from the
+first test, confirmed the fix: after the same 5-minute wait, the
+journal showed `Stopping temporary AP` and `Cleared stale DHCP lease
+database for wlo1` immediately after the timeout line, neither of
+which appeared in the pre-fix run. Both lines come straight out of
+`stop_access_point()` and `remove_single_client_limit()`, the two
+calls that actually run `nmcli connection down` /
+`connection delete` against `teton-provisioning-ap`. `close_ap()`
+tears the AP down on timeout as intended.
