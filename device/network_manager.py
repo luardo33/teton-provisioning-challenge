@@ -300,6 +300,35 @@ class NetworkManager:
         self._run(["connection", "down", AP_CONNECTION_NAME], best_effort=True)
         self._run(["connection", "delete", AP_CONNECTION_NAME], best_effort=True)
 
+    def is_connection_active(self, name: str) -> bool:
+        """True if a saved connection by this name is currently
+        activated. Point query, no polling/waiting, unlike
+        _wait_for_active's own use of the same underlying nmcli query:
+        a caller deciding whether to start something idempotently wants
+        the state right now, not to wait for a transition. In simulate
+        mode, always False (nothing real is ever actually up), so a
+        caller relying on this for idempotency gets exercised the same
+        way --simulate drives every other nmcli-backed check."""
+        if self.simulate:
+            return False
+        result = self._run(["-t", "-f", "GENERAL.STATE", "connection", "show", name], best_effort=True)
+        # Exact match, not a substring check: "deactivated" contains
+        # "activated" too, which a naive "in" check would wrongly treat
+        # as active.
+        return result.stdout.strip().lower() == "activated"
+
+    def delete_connection(self, name: str) -> None:
+        """Deletes a saved connection profile by name, if one exists.
+        Always best-effort: "unknown connection" just means there was
+        nothing to remove, the common case right after a fresh install
+        or a previous clean reset, not a real failure. Factored out of
+        stop_access_point()/connect_to_network()'s own inline delete
+        calls (which stay as they were, each already covered by its own
+        tests) so ProvisioningSession.factory_reset() has one public,
+        named operation to call instead of reaching into private nmcli
+        argument lists itself."""
+        self._run(["connection", "delete", name], best_effort=True)
+
     # -- captive-portal DNS hijack -----------------------------------------
     #
     # Best effort on both sides: if any step here fails (no root, the

@@ -992,3 +992,66 @@ def test_remove_single_client_limit_failure_is_logged_not_raised(tmp_path, monke
         with caplog.at_level("WARNING", logger="teton.network_manager"):
             nm.remove_single_client_limit("wlo1")  # must not raise
     assert "Could not remove single-client DHCP limit file" in caplog.text
+
+
+# -- is_connection_active, used by device/button_listener.py's open-AP no-op --
+
+
+def test_is_connection_active_true_when_nmcli_reports_activated():
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(stdout="activated\n", returncode=0),
+    ):
+        assert nm.is_connection_active("teton-provisioning-ap") is True
+
+
+def test_is_connection_active_false_when_not_activated():
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(stdout="deactivated\n", returncode=0),
+    ):
+        assert nm.is_connection_active("teton-provisioning-ap") is False
+
+
+def test_is_connection_active_false_when_connection_does_not_exist():
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(returncode=1, stderr="Error: unknown connection 'x'."),
+    ):
+        assert nm.is_connection_active("x") is False
+
+
+def test_is_connection_active_always_false_in_simulate_mode():
+    nm = NetworkManager(simulate=True)
+    assert nm.is_connection_active("teton-provisioning-ap") is False
+
+
+# -- delete_connection, factored out for ProvisioningSession.factory_reset() --
+
+
+def test_delete_connection_calls_nmcli_with_the_given_name():
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(returncode=0),
+    ) as mock_run:
+        nm.delete_connection("teton-target-network")
+    args = mock_run.call_args[0][0]
+    assert args == ["nmcli", "connection", "delete", "teton-target-network"]
+
+
+def test_delete_connection_missing_profile_is_not_logged_as_an_error(caplog):
+    """The common case: nothing saved under this name to delete, the
+    same best_effort contract as every other cleanup call in this
+    module (see the best_effort section above)."""
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        return_value=_completed(returncode=1, stderr="Error: unknown connection 'teton-provisioning-ap'."),
+    ):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm.delete_connection("teton-provisioning-ap")  # must not raise
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
