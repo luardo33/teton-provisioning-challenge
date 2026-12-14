@@ -79,17 +79,33 @@ find "$PKGROOT$INSTALL_PATH" -name "*.pyc" -delete 2>/dev/null || true
 # editing, because INSTALL_PATH above matches its baked-in placeholder.
 cp systemd/teton-provisioning.service "$PKGROOT/lib/systemd/system/"
 
+# feature/button-instead-of-pin branch only, not part of the PIN-based
+# submission on master: the always-on watcher for
+# device/button_listener.py (see that unit's own comments for why it
+# has to be a separate unit from teton-provisioning.service). Packaged
+# unconditionally rather than behind a branch check in this script,
+# since this script itself only exists on this branch right now.
+if [ -f systemd/teton-button-watcher.service ]; then
+    cp systemd/teton-button-watcher.service "$PKGROOT/lib/systemd/system/"
+fi
+
 # This becomes /etc/teton-provisioning.env on the target, the one file
 # a real install is actually expected to edit (TETON_WIFI_INTERFACE).
 cp systemd/teton-provisioning.env.example "$PKGROOT/etc/teton-provisioning.env"
 
+# python3-evdev (feature/button-instead-of-pin branch's button-watcher
+# unit) lives in Ubuntu's Universe component, not Main; most desktop
+# images have Universe enabled by default, but a minimal/server image
+# might not, in which case `apt install ./this.deb` would fail to
+# resolve it with a clear "unable to locate package" rather than
+# something confusing, and `sudo add-apt-repository universe` fixes it.
 cat > "$PKGROOT/DEBIAN/control" <<EOF
 Package: $PKG_NAME
 Version: $PKG_VERSION
 Section: net
 Priority: optional
 Architecture: $PKG_ARCH
-Depends: python3, python3-flask, python3-cryptography, python3-qrcode, python3-pil, python3-requests, python3-markdown, network-manager
+Depends: python3, python3-flask, python3-cryptography, python3-qrcode, python3-pil, python3-requests, python3-markdown, python3-evdev, network-manager
 Maintainer: Eduardo Otero <eduardootero86@gmail.com>
 Description: Teton Device Wi-Fi provisioning service
  Runs the local-network-only provisioning flow that lets a facilities
@@ -154,80 +170,64 @@ if [ -f "$ENV_FILE" ] && grep -q '^TETON_WIFI_INTERFACE=wlan0$' "$ENV_FILE" && c
     fi
 fi
 
-# Enable and start right away rather than making the technician run
-# one more command, matching the PDF's "usable by a non-developer"
-# constraint the same way the auto-detection above does. This is safe
-# to do unconditionally, on a fresh install and on every reinstall or
-# upgrade alike: the unit's own ConditionPathExists= means a device
-# that is already provisioned just skips starting, silently, exactly
-# as it would on its next normal boot. If TETON_WIFI_INTERFACE is
-# still wrong (the ambiguous zero-or-two-radios case below), this
-# still enables the unit, and it fails loudly in the journal instead
-# of silently doing nothing, which is the one signal a technician on
-# an ambiguous device actually gets.
+# teton-provisioning.service itself is NOT enabled or started here
+# anymore (feature/button-instead-of-pin branch; see
+# docs/DEVELOPMENT_LOG.md for why this postinst used to do that, and
+# docs/ARCHITECTURE.md section 6/7 for the design this replaces it
+# with). It is only ever started on demand, by teton-button-watcher.service
+# below, when the button is actually held 3-6 seconds. What this script
+# enables and starts unconditionally is that watcher instead: unlike
+# the provisioning service, it has no ConditionPathExists= of its own
+# and does not depend on TETON_WIFI_INTERFACE being right (see that
+# unit's own comments), so there is nothing ambiguous to fall back on
+# here the way there was for the provisioning service's own messages
+# below.
 if [ "$UNDER_SYSTEMD" -eq 1 ]; then
-    systemctl enable --now teton-provisioning.service || true
+    systemctl enable --now teton-button-watcher.service || true
 fi
 
 if [ -n "$DETECTED_IFACE" ]; then
-    if [ "$UNDER_SYSTEMD" -eq 1 ]; then
-        cat <<MSG
-teton-provisioning installed and started.
+    IFACE_NOTE="Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
+TETON_WIFI_INTERFACE to it automatically in $ENV_FILE."
+else
+    IFACE_NOTE="Could not auto-detect a single Wi-Fi interface (found zero, or
+more than one). Edit $ENV_FILE and set TETON_WIFI_INTERFACE to this
+device's real Wi-Fi interface name (see README.md's \"Find your Wi-Fi
+interface name\") before using the button below, or provisioning will
+keep failing once the AP opens."
+fi
 
-Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
-TETON_WIFI_INTERFACE to it automatically in $ENV_FILE.
+if [ "$UNDER_SYSTEMD" -eq 1 ]; then
+    cat <<MSG
+teton-provisioning installed. The button watcher is enabled and
+running (teton-button-watcher.service).
 
-Watch for the pairing QR code and PIN with:
+$IFACE_NOTE
+
+Hold the button (F12 is this development prototype's keyboard
+stand-in, see device/button_listener.py) for 3-6 seconds to open the
+setup AP, or 6+ seconds to factory reset. Watch for the pairing QR
+code and PIN with:
 
   sudo journalctl -u teton-provisioning.service -f
 
-The service only activates it if this device is not already
-provisioned; see README.md and docs/ARCHITECTURE.md.
+teton-provisioning.service only starts, and only stays up for a few
+minutes, while this device is not already provisioned; see README.md
+and docs/ARCHITECTURE.md.
 MSG
-    else
-        cat <<MSG
-teton-provisioning installed.
-
-Detected a single Wi-Fi interface ($DETECTED_IFACE) and set
-TETON_WIFI_INTERFACE to it automatically in $ENV_FILE. This system
-does not appear to be running under systemd right now, so start it
-yourself:
-
-  sudo systemctl enable --now teton-provisioning.service
-
-The service only activates it if this device is not already
-provisioned; see README.md and docs/ARCHITECTURE.md.
-MSG
-    fi
 else
-    if [ "$UNDER_SYSTEMD" -eq 1 ]; then
-        cat <<MSG
-teton-provisioning installed and enabled, but could not start yet.
+    cat <<MSG
+teton-provisioning installed. This system does not appear to be
+running under systemd right now, so start the button watcher yourself:
 
-Could not auto-detect a single Wi-Fi interface (found zero, or more
-than one). Edit $ENV_FILE and set TETON_WIFI_INTERFACE to this
-device's real Wi-Fi interface name (see README.md's "Find your Wi-Fi
-interface name"), then:
+  sudo systemctl enable --now teton-button-watcher.service
 
-  sudo systemctl restart teton-provisioning.service
+$IFACE_NOTE
 
-Until then, it will keep failing to start; see
-sudo journalctl -u teton-provisioning.service for why.
+Hold the button (F12 is this development prototype's keyboard
+stand-in) for 3-6 seconds to open the setup AP, or 6+ seconds to
+factory reset. See README.md and docs/ARCHITECTURE.md.
 MSG
-    else
-        cat <<MSG
-teton-provisioning installed.
-
-Before starting it, edit $ENV_FILE and set TETON_WIFI_INTERFACE to
-this device's real Wi-Fi interface name (see README.md's "Find your
-Wi-Fi interface name"). Then:
-
-  sudo systemctl enable --now teton-provisioning.service
-
-The service only activates it if this device is not already
-provisioned; see README.md and docs/ARCHITECTURE.md.
-MSG
-    fi
 fi
 EOF
 chmod 755 "$PKGROOT/DEBIAN/postinst"
@@ -240,6 +240,10 @@ cat > "$PKGROOT/DEBIAN/postrm" <<'EOF'
 set -e
 if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
     systemctl disable --now teton-provisioning.service >/dev/null 2>&1 || true
+    # feature/button-instead-of-pin branch only: the always-on watcher
+    # this postinst enables. Stopped here the same as the provisioning
+    # service itself, so removing the package leaves nothing running.
+    systemctl disable --now teton-button-watcher.service >/dev/null 2>&1 || true
     systemctl daemon-reload || true
 fi
 if [ "$1" = "purge" ]; then
