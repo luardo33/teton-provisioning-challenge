@@ -5,22 +5,14 @@ Renders docs/CONFIGURATION_GUIDE.md to HTML. docs/CONFIGURATION_GUIDE.md
 is the single source of truth for the setup guide; nothing here, or
 anywhere else, hand-maintains a second copy of its content.
 
-Used by two different callers that must never drift into two separate
-implementations of "how the guide becomes HTML":
+Used by device/app.py's GET /help route: renders fresh on every
+request (no caching), since this is a handful of technician page-loads
+per provisioning session, not a hot path worth optimizing.
 
-  - device/app.py's GET /help route: renders fresh on every request (no
-    caching), since this is a handful of technician page-loads per
-    provisioning session, not a hot path worth optimizing.
-  - scripts/build_docs_pdf.py: a one-time, dev-time build step that
-    turns the same HTML into docs/CONFIGURATION_GUIDE.pdf, committed to
-    the repo so it is available without running anything.
-
-Both need the guide's own image references (always written as
-"images/<file>", relative to the docs/ folder, see
-docs/CONFIGURATION_GUIDE.md) rewritten differently: the live route
-needs them served through Flask at /help/images/<file>, the PDF build
-needs them resolved as real filesystem paths next to the markdown
-file. image_url_prefix is how each caller picks.
+The guide's own image references (always written as "images/<file>",
+relative to the docs/ folder, see docs/CONFIGURATION_GUIDE.md) are
+rewritten for the live route to be served through Flask at
+/help/images/<file>; image_url_prefix is how a caller picks the prefix.
 """
 
 from __future__ import annotations

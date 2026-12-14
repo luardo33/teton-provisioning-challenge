@@ -1,12 +1,9 @@
 # Testing the F12 button flow
 
 This is now the flow `master` ships, replacing the earlier PIN-based
-flow. This file covers building, installing, and exercising it on
-real hardware in detail;
-`README.md` covers the same ground at a higher level and links here
-for the full F12-duration table and troubleshooting. If you already
-know the project from `README.md`, this file only adds what is
-specific to the button.
+flow. `README.md` covers the same ground at a higher level; this file
+adds what's specific to the button: build/install, the duration table,
+and troubleshooting.
 
 ## 1. Build and install
 
@@ -15,87 +12,67 @@ On the device (or wherever you build the `.deb`):
 ```
 git pull
 ./scripts/build_deb.sh
-```
-
-This produces `teton-provisioning_1.0.0_all.deb` in the repo root.
-Install it with:
-
-```
 sudo apt purge -y teton-provisioning
 sudo apt install -y ./teton-provisioning_1.0.0_all.deb
 ```
 
-Purging first matters for two reasons, both of which have bitten us on
-real hardware:
+Purge before reinstalling, not just `install`:
 
 - `/etc/teton-provisioning.env` is a dpkg conffile. Purge removes it
-  completely; a plain reinstall does not. If you hand-edited that file
-  (for example to set `TETON_BUTTON_DEVICE`, see section 4), purge
-  discards the edit and the next install restores the template
-  unmodified.
-- `/var/lib/teton-provisioning/provisioned` (the provisioned marker)
-  is left in place by a purge+reinstall unless something clears it.
-  If you want a clean "freshly provisioned" starting point for a test,
-  factory-reset the device (section 3) rather than relying on the
-  package operations to do it for you.
+  completely; a plain reinstall keeps a hand-edited copy (e.g.
+  `TETON_BUTTON_DEVICE`, section 4).
+- The provisioned marker survives a purge+reinstall. For a clean
+  "freshly provisioned" test start, factory-reset (section 3) instead.
 
-The systemd unit (`teton-provisioning.service`) starts
-`device/button_listener.py`, not `device/app.py`, as the one
-always-running process. It calls into the same provisioning logic
-in-process once the button is actually held; see
-`docs/ARCHITECTURE.md` sections 6-8 for why it was folded into a
-single service instead of two.
+The systemd unit runs `device/button_listener.py`, not `device/app.py`,
+as the one always-on process; it calls into the same provisioning
+logic once the button is held. See `docs/DESIGN_DISCUSSION.md` items 2
+and 3 for why it's one service instead of two.
 
-Confirm the service is up:
+Confirm it's up, and leave this running in its own terminal for every
+test below:
 
 ```
 systemctl status teton-provisioning.service
 journalctl -u teton-provisioning.service -f
 ```
 
-Leave the second command running in its own terminal for every test
-below. Everything that matters is logged through it.
-
 ## 2. What the button does
 
-The button is F12. On most laptops this sends `KEY_F12` only when
-Fn-lock is engaged; otherwise plain F12 sends a media key
-(`KEY_PAGEDOWN` on at least one real laptop this was tested on).
-If holding F12 produces nothing at all in the journal, check your
-Fn-lock state first before assuming the software is broken.
+The button is F12. Plain F12 often sends a media key instead of
+`KEY_F12` unless Fn-lock is on (`KEY_PAGEDOWN` on one test laptop) — if
+holding it produces nothing in the journal, check Fn-lock first.
 
-Duration determines the action, measured from key-down to key-up:
+Duration determines the action (key-down to key-up):
 
 | Hold duration | Action |
 |---|---|
 | under 3s | ignored |
-| 3s to 6s | open (or extend) the setup AP, unless the device is already provisioned |
+| 3s to 6s | open (or extend) the setup AP, unless already provisioned |
 | 6s or more | factory reset |
 
-Expected journal line for each case, assuming the button device was
-found correctly (section 4):
+Expected journal line for each case (assumes the button device was
+found correctly, section 4):
 
-**3-6s, device not provisioned, no attempt running:**
+**3-6s, not provisioned, no attempt running:**
 ```
 Setup AP was not up, starting a new provisioning attempt
 ```
-followed by the normal pairing banner (SSID, AP password, fingerprint).
-No PIN: `/api/provision` no longer requires one, since
-the button's own 3-6s hold already proves the same physical-presence
-fact a PIN would (see `docs/ARCHITECTURE.md` section 8).
+followed by the pairing banner (SSID, AP password, fingerprint). No
+PIN: the button hold already proves physical presence
+(`docs/DESIGN_DISCUSSION.md` item 3).
 
 **3-6s, an attempt is already running:**
 ```
 Setup AP already up, extended its open window instead of starting a new one
 ```
 
-**3-6s, device already provisioned:**
+**3-6s, already provisioned:**
 ```
 Device is already provisioned, ignoring open-AP press. Factory reset (6+s) first to reconfigure.
 ```
-No AP is opened. This is the fix for the re-provisioning gate: before
-it existed, a 3-6s press on an already-provisioned device would
-happily reopen the AP with no need to factory-reset first.
+No AP opens — the re-provisioning gate. Before this fix, the same
+press reopened the AP with no reset needed.
 
 **6+s, any state:**
 ```
@@ -104,65 +81,49 @@ Button held 6+s: factory-reset action triggered
 removed saved connection profiles, device is back in setup mode
 Factory reset done.
 ```
-This clears the provisioned marker and deletes both saved NetworkManager
-connection profiles (the setup AP's and the target network's). It does
-**not** reopen the AP by itself. The device is simply back to its
-unprovisioned state; the next 3-6s press (or a reboot, depending on
-your startup path) is what opens a fresh AP.
+Clears the provisioned marker and both saved NetworkManager connection
+profiles. Does **not** reopen the AP — the next 3-6s press (or a
+reboot) does that.
 
-**AP window timeout (default 300s, `TETON_AP_WINDOW_S`), nobody ever
-submits credentials:**
+**AP window timeout (default 300s, `TETON_AP_WINDOW_S`), nobody joins:**
 ```
 No successful join within 300s, closing the setup AP
 Provisioning attempt stopped
 ```
-As of the `close_ap()` fix, this also tears down the actual
-NetworkManager AP connection (`teton-provisioning-ap`), not just the
-HTTP/HTTPS servers behind it. Confirm with:
+This also tears down the actual AP connection
+(`teton-provisioning-ap`), not just the HTTP/HTTPS servers. Confirm:
 
 ```
 nmcli connection show --active
 ```
 
-`teton-provisioning-ap` should be gone from that list once the timeout
-line appears in the journal. Before the fix, it stayed active and
-joinable indefinitely with nothing listening behind it.
+`teton-provisioning-ap` should be gone once the timeout line appears.
 
 ## 3. A full manual test cycle
 
-A sequence that exercises all of the above on one device:
+1. Factory reset (6+s). Confirm the marker and both connection
+   profiles are gone, and no AP reopens.
+2. Hold 3-6s. Confirm the pairing banner, and `teton-provisioning-ap`
+   in `nmcli connection show --active`.
+3. Pair and join the target network. Confirm the provisioned marker
+   exists (`/var/lib/teton-provisioning/provisioned`) and the AP
+   connection is gone.
+4. Hold 3-6s again. Confirm "already provisioned, ignoring" and no AP.
+5. Hold 6+s. Confirm it's back to unprovisioned (same checks as 1).
+6. Hold 3-6s, then wait past `TETON_AP_WINDOW_S` (300s) without
+   pairing. Confirm the timeout line and that
+   `teton-provisioning-ap` disappears from `nmcli connection show
+   --active`.
 
-1. Factory reset (hold 6+s) to get a known clean state. Confirm the
-   journal shows the marker and both connection profiles removed, and
-   no AP reopened.
-2. Hold 3-6s. Confirm the pairing banner appears and `nmcli connection
-   show --active` lists `teton-provisioning-ap`.
-3. Pair from the configurator and let it join the target network.
-   Confirm the provisioned marker appears
-   (`/var/lib/teton-provisioning/provisioned`) and the AP connection
-   is gone.
-4. Hold 3-6s again. Confirm the "already provisioned, ignoring"
-   line and that no AP reopens.
-5. Hold 6+s. Confirm the device is back to unprovisioned (same checks
-   as step 1).
-6. Hold 3-6s and then just wait, without pairing, past
-   `TETON_AP_WINDOW_S` (300s by default). Confirm the timeout line
-   appears and `teton-provisioning-ap` disappears from `nmcli
-   connection show --active` afterward.
+## 4. The button device, and when to touch it by hand
 
-## 4. The button device, and when you still need to touch it by hand
+`_find_button_device()` auto-detects which input device reports F12.
+On one test laptop, two devices claimed `KEY_F12`: the real keyboard
+and an ELAN touchpad/trackpoint controller that declares it but never
+sends it. `_pick_preferred_device()` now prefers the real keyboard by
+name, so this is normally automatic.
 
-`_find_button_device()` auto-detects the input device to read F12 from.
-On at least one real test laptop, more than one `/dev/input/eventN`
-device reports `KEY_F12` in its capabilities: a genuine built-in
-keyboard (name `AT Translated Set 2 keyboard`) and an auxiliary HID
-device (an ELAN touchpad/trackpoint controller) that falsely declares
-the same key in its capability list but never actually sends it.
-`_pick_preferred_device()` now prefers the real keyboard by name when
-more than one candidate matches, so this is normally handled for you.
-
-If your hardware's real keyboard reports a different `evdev` name, or
-auto-detection still picks the wrong device, override it explicitly:
+If auto-detection picks the wrong device, override it:
 
 ```
 sudo tee -a /etc/teton-provisioning.env <<'EOF'
@@ -171,24 +132,21 @@ EOF
 sudo systemctl restart teton-provisioning.service
 ```
 
-Find the right `eventN` with `sudo evtest` (pick the device, press
-F12, confirm `KEY_F12` events appear) or `cat /proc/bus/input/devices`.
+Find the right `eventN` with `sudo evtest` (press F12, confirm
+`KEY_F12` events) or `cat /proc/bus/input/devices`.
 
-Remember that this file is a dpkg conffile: `apt purge` removes it,
-and a subsequent install restores the template without the override.
-If you purge between tests, re-check whether you still need the
-override at all before re-adding it; auto-detection may now be enough.
+This file is a dpkg conffile: `apt purge` wipes the override. Check
+whether auto-detection still needs it before re-adding it.
 
 ## 5. Known caveats
 
-- No GPIO button has been tested yet; only the keyboard F12 key has
-  been exercised on real hardware. See `docs/ARCHITECTURE.md` section
-  5 for what else is simulated vs. what has been confirmed live.
-- The live Ubuntu test laptop used for this validation runs as a
-  non-persistent live session: a reboot wipes the git clone and any
-  installed package. Re-clone and rebuild after any reboot.
-- Factory reset does not require anything beyond physical access to
-  the device (holding the button for 6+s). See
-  `docs/ARCHITECTURE.md` section 3 for why this is intentional rather
-  than an oversight, and what the documented future-work alternative
-  is for a device that is already online.
+- No GPIO button tested yet, only the keyboard F12 key. See
+  `docs/ARCHITECTURE.md` section 5 for what's simulated vs. confirmed
+  live.
+- The test laptop runs a non-persistent live session: a reboot wipes
+  the git clone and installed package. Re-clone and rebuild after any
+  reboot.
+- Factory reset needs nothing beyond physical access (hold 6+s). See
+  `docs/ARCHITECTURE.md` section 3 for why that's intentional, and
+  `docs/DESIGN_DISCUSSION.md` for the future-work alternative for an
+  already-online device.

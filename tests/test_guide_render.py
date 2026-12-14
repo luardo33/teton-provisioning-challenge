@@ -13,9 +13,8 @@ def test_renders_the_guides_own_title():
 
 def test_default_image_prefix_is_left_untouched():
     """With no prefix override, the guide's own "images/..." references
-    must survive unchanged: this is the path a PDF build resolves
-    directly against the filesystem (see scripts/build_docs_pdf.py),
-    there is no URL space to rewrite into."""
+    must survive unchanged: this is the default, filesystem-relative
+    form, with no URL space to rewrite into."""
     html = guide_render.render_guide_html()
     assert 'src="images/01-setup-complete.jpg"' in html
 

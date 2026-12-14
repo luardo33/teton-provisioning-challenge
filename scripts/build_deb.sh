@@ -26,10 +26,9 @@
 # Also packaged: docs/CONFIGURATION_GUIDE.md and docs/images/, which
 # device/app.py's GET /help route renders live, for a technician stuck
 # on the setup page with no laptop or repo clone handy (see
-# device/guide_render.py). docs/ARCHITECTURE.md and the committed
-# CONFIGURATION_GUIDE.pdf are reference material for a reviewer of
-# this repo, not something the device itself ever reads, so neither is
-# packaged.
+# device/guide_render.py). docs/ARCHITECTURE.md is reference material
+# for a reviewer of this repo, not something the device itself ever
+# reads, so it is not packaged.
 #
 # configurator_cli/ is what a technician could instead run from a
 # second laptop; it is never installed on the device itself.

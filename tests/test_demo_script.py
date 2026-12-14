@@ -2,11 +2,10 @@
 scripts/demo.sh is exercised end to end informally every time someone
 actually runs it (that is the point of the script), but nothing in the
 automated suite caught two real bugs found on real hardware: the file
-was missing its executable bit (same class of bug as
-scripts/build_docs_pdf.py, see test_build_docs_pdf_script.py), and it
-depends on curl, which scripts/setup.sh never installed. Same minimal
-checks as test_setup_script.py and test_factory_reset_script.py use for
-their own scripts, which have no pure logic to call into either.
+was missing its executable bit, and it depends on curl, which
+scripts/setup.sh never installed. Same minimal checks as
+test_setup_script.py and test_factory_reset_script.py use for their
+own scripts, which have no pure logic to call into either.
 """
 
 import os

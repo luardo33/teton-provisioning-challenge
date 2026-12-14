@@ -69,8 +69,7 @@ docs/BUTTON_TESTING.md
                       flow yourself.
 docs/CONFIGURATION_GUIDE.md
                       Step-by-step technician guide with screenshots.
-                      Also served live at GET /help, and as
-                      docs/CONFIGURATION_GUIDE.pdf.
+                      Also served live at GET /help.
 evidence/             Saved transcripts from demo.sh runs, plus the
                       real-hardware logs in "Evidence of a successful
                       run" below.
