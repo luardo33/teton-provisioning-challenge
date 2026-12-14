@@ -225,47 +225,59 @@ gate and stops the moment that terminal closes or the process crashes,
 with nobody necessarily around to notice or restart it.
 `systemd/teton-provisioning.service` instead runs `device/button_listener.py`,
 an always-on watcher that starts the AP only once a technician holds
-the setup button, and restarts itself on a crash:
+the setup button, and restarts itself on a crash. This is the one you
+want on a real device; the rest of this section is about how to get it
+installed.
+
+**Recommended: build and install the `.deb`.** `scripts/build_deb.sh`
+builds a `.deb` with `dpkg-deb`, which ships with every Ubuntu install
+by default, no extra build tooling to install first:
 
 ```bash
-sudo cp systemd/teton-provisioning.service /etc/systemd/system/
-sudo nano /etc/systemd/system/teton-provisioning.service
-# edit WorkingDirectory/ExecStart to wherever you actually cloned this repo
-
-sudo cp systemd/teton-provisioning.env.example /etc/teton-provisioning.env
-sudo nano /etc/teton-provisioning.env
-# set TETON_WIFI_INTERFACE to your real interface (see above)
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now teton-provisioning.service
-sudo systemctl status teton-provisioning.service
-journalctl -u teton-provisioning.service -f   # live logs
+./scripts/build_deb.sh
+sudo apt install ./teton-provisioning_1.0.0_all.deb
 ```
 
-The Wi-Fi interface name lives in `/etc/teton-provisioning.env`, not in
-the `.service` file itself: `systemd` does not inherit a shell's
-`export`ed variables, and the unit file is meant to stay identical
-across every machine it is installed on, so the one thing that actually
-varies per machine (the interface name) goes in a separate file instead
-of requiring a hand-edited copy of the unit on each one. This is also
-what a real BSP build would do: a Yocto recipe ships the `.service` file
-unchanged as part of the image, and `/etc/teton-provisioning.env` lives
-on a persistent/data partition so a per-unit override survives an OTA
-update instead of being overwritten by it (see
-`docs/ARCHITECTURE.md` section 6).
+The package's `postinst` tries to set `TETON_WIFI_INTERFACE` for you:
+if the device has exactly one Wi-Fi radio, it detects it with `nmcli`
+and writes it into `/etc/teton-provisioning.env` automatically, so a
+facilities technician (the PDF's own "non-developer" persona) never
+has to run `nmcli device status` and edit a config file by hand. If
+the device has zero or more than one Wi-Fi radio, it leaves the file
+alone and prints manual instructions instead (see "Installing by hand"
+below for what to put in it).
 
-To actually confirm the restart-on-crash behavior rather than just
-trusting the config:
+`postinst` also enables and starts the service itself, right after
+installing, so `sudo apt install ./teton-provisioning_1.0.0_all.deb` is
+the last command a technician has to type. The service itself starts
+immediately and just watches for the button; hold it for 3-6 seconds
+to see the pairing QR code and fingerprint appear:
 
 ```bash
-sudo systemctl kill -s SIGKILL teton-provisioning.service
-sleep 4
-sudo systemctl status teton-provisioning.service   # should show "active (running)" again, a new PID
+sudo journalctl -u teton-provisioning.service -f
 ```
 
-This replaces the manual `sudo TETON_SIMULATE=0 ... python3 app.py` step
-above; the two are not meant to run at the same time (they would fight
-over the same ports and the same AP connection name).
+This is safe to do on every install, including a reinstall of an
+already-provisioned device: holding the button for 3-6s is a silent
+no-op in that case (see "The setup AP only opens when the device
+actually needs provisioning" below). If the Wi-Fi interface could not
+be auto-detected, the service still gets enabled, it just fails to
+open the AP until you edit the env file yourself, visible in `sudo
+journalctl -u teton-provisioning.service`.
+
+Removing it is a single command, and a plain `remove` keeps your
+edited `/etc/teton-provisioning.env`; only `purge` deletes it along
+with the provisioned marker:
+
+```bash
+sudo apt remove teton-provisioning    # keeps /etc/teton-provisioning.env
+sudo apt purge teton-provisioning     # removes everything, including the env file
+```
+
+This removes the package's own files, but not the NetworkManager
+connection profiles the running service created, run
+`sudo ./scripts/factory_reset.sh` as well (order does not matter) if you
+also want those gone, see "Returning the machine to how it was" below.
 
 **The setup AP only opens when the device actually needs provisioning.**
 This service itself always runs, on every boot, provisioned or not: it
@@ -298,8 +310,48 @@ If the service is installed and running, holding the setup button for
 6+ seconds does the same thing on real hardware: no script needed, see
 `docs/BUTTON_TESTING.md`.
 
-**Uninstalling the service.** This install touches only three places on
-the system, so removing it is the reverse of the three `cp` steps above:
+To actually confirm the restart-on-crash behavior rather than just
+trusting the config, works the same way whichever install method you
+used:
+
+```bash
+sudo systemctl kill -s SIGKILL teton-provisioning.service
+sleep 4
+sudo systemctl status teton-provisioning.service   # should show "active (running)" again, a new PID
+```
+
+**Installing by hand, without building a package.** This is what the
+`.deb`'s `postinst` actually does under the hood, useful if you cannot
+or would rather not build a package, or want to see each piece:
+
+```bash
+sudo cp systemd/teton-provisioning.service /etc/systemd/system/
+sudo nano /etc/systemd/system/teton-provisioning.service
+# edit WorkingDirectory/ExecStart to wherever you actually cloned this repo
+
+sudo cp systemd/teton-provisioning.env.example /etc/teton-provisioning.env
+sudo nano /etc/teton-provisioning.env
+# set TETON_WIFI_INTERFACE to your real interface (see above)
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now teton-provisioning.service
+sudo systemctl status teton-provisioning.service
+journalctl -u teton-provisioning.service -f   # live logs
+```
+
+The Wi-Fi interface name lives in `/etc/teton-provisioning.env`, not in
+the `.service` file itself: `systemd` does not inherit a shell's
+`export`ed variables, and the unit file is meant to stay identical
+across every machine it is installed on, so the one thing that actually
+varies per machine (the interface name) goes in a separate file instead
+of requiring a hand-edited copy of the unit on each one. This is also
+what a real BSP build would do: a Yocto recipe ships the `.service` file
+unchanged as part of the image, and `/etc/teton-provisioning.env` lives
+on a persistent/data partition so a per-unit override survives an OTA
+update instead of being overwritten by it (see
+`docs/ARCHITECTURE.md` section 6).
+
+Removing it by hand is the reverse of the three `cp` steps above:
 
 ```bash
 sudo systemctl disable --now teton-provisioning.service
@@ -309,69 +361,16 @@ sudo rm -rf /var/lib/teton-provisioning   # the provisioned marker, if one was w
 sudo systemctl daemon-reload
 ```
 
-This removes the package's own files, but not the NetworkManager
-connection profiles the running service created, run
-`sudo ./scripts/factory_reset.sh` as well (order does not matter) if you
-also want those gone, see "Returning the machine to how it was" below.
+As above, this does not touch the NetworkManager connection profiles
+the running service created, run `sudo ./scripts/factory_reset.sh` as
+well if you also want those gone.
 
-Nothing else in this repo assumes the service is installed: `python3
-app.py` (see above) still works standalone for local testing. But it
-skips the button gate entirely, so it is not a substitute for the
-service on a real device.
-
-**Or, as a single reversible package instead of hand-copying files.**
-`scripts/build_deb.sh` builds a `.deb` with `dpkg-deb`, which ships with
-every Ubuntu install by default, no extra build tooling to install
-first:
-
-```bash
-./scripts/build_deb.sh
-sudo apt install ./teton-provisioning_1.0.0_all.deb
-```
-
-This installs the exact same `systemd/teton-provisioning.service`
-unchanged (its `WorkingDirectory`/`ExecStart` placeholder already
-matches where the package puts the code), plus
-`/etc/teton-provisioning.env`. Unlike the manual `cp` steps above, the
-package's `postinst` tries to set `TETON_WIFI_INTERFACE` for you: if
-the device has exactly one Wi-Fi radio, it detects it with `nmcli` and
-writes it into `/etc/teton-provisioning.env` automatically, so a
-facilities technician (the PDF's own "non-developer" persona) never has
-to run `nmcli device status` and edit a config file by hand. If the
-device has zero or more than one Wi-Fi radio, or you already edited the
-file yourself, it leaves it alone and prints the same manual
-instructions as before.
-
-`postinst` also enables and starts the service itself, right after
-installing, so `sudo apt install ./teton-provisioning_1.0.0_all.deb` is
-the last command a technician has to type. The service itself starts
-immediately and just watches for the button; hold it for 3-6 seconds
-to see the pairing QR code and fingerprint appear:
-
-```bash
-sudo journalctl -u teton-provisioning.service -f
-```
-
-This is safe to do on every install, including a reinstall of an
-already-provisioned device: holding the button for 3-6s is a silent
-no-op in that case (see "The setup AP only opens when the device
-actually needs provisioning" above). If the Wi-Fi interface could not
-be auto-detected, the service still gets enabled, it just fails to
-open the AP until you edit the env file yourself, visible in `sudo
-journalctl -u teton-provisioning.service`.
-
-Removing it is a single command, and a plain `remove` keeps your
-edited `/etc/teton-provisioning.env`; only `purge` deletes it along
-with the provisioned marker:
-
-```bash
-sudo apt remove teton-provisioning    # keeps /etc/teton-provisioning.env
-sudo apt purge teton-provisioning     # removes everything, including the env file
-```
-
-This is one more optional path, not a requirement: the manual `cp`
-steps above, this package, and plain `python3 app.py` all run the exact
-same code, pick whichever you prefer.
+Whichever way you installed it, both run the exact same
+`systemd/teton-provisioning.service` and the exact same code. Nothing
+else in this repo assumes the service is installed: `python3 app.py`
+(see above) still works standalone for local testing, but it skips the
+button gate entirely, so it is not a substitute for the service on a
+real device.
 
 ### Provision it
 
@@ -445,9 +444,11 @@ credentials, since `app.py` has no signal handler to tear the AP down
 itself in that case. Safe to run even when some of those were never
 created, each step just reports nothing to remove.
 
-If you also installed the `.deb`, also run "Uninstalling the service"
-above, that one alone does not touch NetworkManager state. Order
-between the two does not matter, just run both.
+If you also installed the service (`.deb` or by hand), also run its
+own removal steps above (`apt remove`/`purge`, or the manual
+`systemctl disable`/`rm` steps), that alone does not touch
+NetworkManager state. Order between the two does not matter, just run
+both.
 
 What neither of those undoes: the packages `setup.sh` installed
 (`nodejs`, `npm`, the pip packages in `requirements.txt`). These are
