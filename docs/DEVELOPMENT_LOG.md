@@ -792,3 +792,101 @@ the actual Ubuntu laptop. The logic itself (`classify_press`,
 events; what is not yet proven is `evdev` actually finding and reading
 this laptop's keyboard device correctly as root, the same privilege
 level every nmcli call elsewhere in this project already needs.
+
+## Turning the button's "open AP" action from a no-op into a real, bounded one, and why that meant dropping this morning's own auto-start feature
+
+The button prototype's first version (previous entry above) left the
+3-6s action as a read-only check, deliberately, because the AP was
+still always up from the moment `teton-provisioning.service` started,
+the same as the PIN-based flow validated on real hardware earlier
+today. Pressing the button could not meaningfully "open" something
+that was already open indefinitely.
+
+Working through whether the button could ever actually replace the PIN
+(not just sit next to it) surfaced that `docs/ARCHITECTURE.md` section
+7 already answers this: the PIN and a button are described as two ways
+of proving the same thing, "a human is at the device right now," not
+as two layers that stack. For the button to actually carry that
+weight, the AP has to stop being a standing feature and become a
+bounded one the button arms, the same pattern real pairing buttons on
+commercial IoT devices use (open a window, close it again if nobody
+finishes).
+
+What changed, each with its own tests before being wired together:
+
+- `device/app.py`: a new `_exit_after_ap_window_expires()` watcher
+  thread, `TETON_AP_WINDOW_S` (default 300s), closes the AP the same
+  way a successful join already does if nobody provisions in time.
+  5 minutes, not 2: a technician still has to scan the QR, check the
+  fingerprint, and type a real facility SSID/password/PIN by hand.
+  A `SIGUSR1` handler installed in `run()` lets a second button press,
+  while the AP is already up, restart that window from the moment of
+  the signal rather than the thread's next poll. Checked against a
+  real running process, not just the unit tests with injected
+  objects: launched `app.py` with `TETON_AP_WINDOW_S=2`, confirmed it
+  shut itself down and exited cleanly right on schedule with nothing
+  provisioned, then repeated it sending `SIGUSR1` partway through and
+  confirmed it ran past the original 2s deadline before closing.
+- `device/button_listener.py`: the 3-6s action now actually calls
+  `systemctl start teton-provisioning.service` (AP dormant) or
+  `systemctl kill --signal=SIGUSR1 teton-provisioning.service` (AP
+  already up, extend instead of restart, since `systemctl start` on an
+  already-active unit is a no-op and would not touch app.py's window
+  clock at all). This dropped the dependency on a `ProvisioningSession`
+  object for this action entirely (it only ever needed one for the
+  now-removed no-op check), simplifying `main()` along the way.
+- A real question worth recording: once the AP closes after an
+  unsuccessful 5 minutes, does the service stay running, dormant,
+  waiting for the next press? No. It exits completely, the exact same
+  shutdown path a successful join already uses, confirmed with the
+  live-process test above. The next press does `systemctl start`
+  against an inactive unit, which runs `app.py` fully fresh: new
+  keypair, new AP password, new fingerprint, nothing stale left
+  resident between attempts. Chose this over keeping the process alive
+  and waiting, since it reuses an already-validated path outright and
+  keeps with the existing "ephemeral session, every time" framing
+  already documented for why a fresh X25519 keypair is generated per
+  attempt in the first place.
+- This also means the always-on part of docs/ARCHITECTURE.md section
+  6/7 item 8's "small, separate, always-on watcher" is `button_listener.py`
+  itself, not `teton-provisioning.service`: it is what has to still be
+  running, and reading `/dev/input` directly at the kernel level, no
+  matter what state the provisioning service is in, to ever notice the
+  press that starts or extends it. Packaged that as its own unit,
+  `systemd/teton-button-watcher.service`: `Restart=always` rather than
+  `on-failure` (this process has no clean "done" exit the way `app.py`
+  does), no `ConditionPathExists=` (must run whether or not the device
+  is already provisioned, since its 6+s factory-reset action is the
+  only way to get a provisioned device back into setup mode from the
+  button at all), same shared `/etc/teton-provisioning.env` as the
+  provisioning unit so the two can never disagree about
+  `TETON_WIFI_INTERFACE`.
+- The real reversal: this morning's `postinst` change
+  (`systemctl enable --now teton-provisioning.service`, so installing
+  the package alone started the AP) is now actively wrong for this
+  design, an always-up AP is exactly what is being removed, so it came
+  back out. `postinst` now enables and starts
+  `teton-button-watcher.service` instead, unconditionally, and never
+  touches `teton-provisioning.service` at all; that unit is only ever
+  started on demand, by the watcher, from here on. Re-verified with
+  the same fake-`nmcli`/fake-`systemctl` scratch-directory approach
+  used this morning, across all three branches (detected interface,
+  ambiguous interface, no real systemd): confirmed
+  `teton-provisioning.service` is never enabled or started by
+  `postinst` in any of them, only the watcher is, and the printed
+  message is honest about what actually happened in each case.
+- `python3-evdev` added to the `.deb`'s `Depends:`, since
+  `teton-button-watcher.service` needs it; it lives in Ubuntu's
+  Universe component, not Main, noted as a comment in
+  `scripts/build_deb.sh` in case a minimal image needs
+  `add-apt-repository universe` first.
+
+233 tests passing after this (up from 225). Still not run against a
+real GPIO button or even F12 on the actual Ubuntu laptop; what is
+validated so far is the logic itself, the unit files' own syntax
+(`systemd-analyze verify`), the packaged `.deb`'s `postinst`/`postrm`
+behavior with faked `systemctl`/`nmcli`, and one live, real `app.py`
+process's actual timeout and signal-extend behavior in simulate mode.
+feature/button-instead-of-pin branch only; `master`'s PIN-based flow,
+already validated end to end on real hardware, is untouched by any of
+this.

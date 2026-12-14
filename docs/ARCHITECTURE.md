@@ -694,21 +694,31 @@ Changes that would be needed:
    the service it is meant to reset.
 
    **Update:** `device/button_listener.py`, on the `feature/button-instead-of-pin`
-   branch, is a first prototype of exactly this: a small, separate
+   branch, is a working prototype of exactly this: a small, separate
    process (not code inside `app.py`/`provisioning_session.py`'s own
-   lifecycle, for the reason above), using a held keyboard key as a
-   development-only stand-in for the real GPIO button this sandbox and
-   the test laptop both lack. Its duration-classification logic (3s
-   vs. 6s+) is fully unit-tested with no hardware involved
-   (`tests/test_button_listener.py`); the factory-reset action it
-   triggers is real, calling the same `ProvisioningSession.factory_reset()`
-   this document's item 8 describes, plus a `systemctl restart` of
+   lifecycle, for the reason above), packaged as its own always-on
+   `systemd/teton-button-watcher.service` unit, using a held keyboard
+   key as a development-only stand-in for the real GPIO button this
+   sandbox and the test laptop both lack. Its duration-classification
+   logic (3s vs. 6s+) is fully unit-tested with no hardware involved
+   (`tests/test_button_listener.py`). The 6+s factory-reset action
+   calls the same `ProvisioningSession.factory_reset()` this document's
+   item 8 describes, plus a `systemctl restart` of
    `teton-provisioning.service`, the in-process equivalent of
-   `scripts/factory_reset.sh`'s own last step. Not yet run against a
-   real GPIO button, and not merged into the PIN-based submission on
-   `master`: see that branch for status, and this project's
-   `docs/DEVELOPMENT_LOG.md` for what has and has not actually been
-   validated on real hardware so far.
+   `scripts/factory_reset.sh`'s own last step. The 3-6s action now
+   really opens a bounded AP window (`systemctl start` if dormant,
+   or a `SIGUSR1` to extend the window if one is already open, see
+   `device/app.py`'s `TETON_AP_WINDOW_S` and
+   `_exit_after_ap_window_expires`), not just a read-only check as its
+   first version was: this is what turns the button into an actual
+   replacement for the PIN's "a human is at the device right now"
+   property (item 7 above), rather than something sitting next to it.
+   Not yet run against a real GPIO button, or even F12 on the actual
+   Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
+   exactly what has and has not been validated on real hardware so
+   far. Not merged into the PIN-based submission on `master` either
+   way: that flow is unchanged and is what ships unless this branch
+   reaches real-hardware validation first.
 
    This also feeds directly into item 3's fleet audit trail: "device
    #137 was factory reset at 14:32 by a technician" is exactly the kind
