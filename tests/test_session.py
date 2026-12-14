@@ -568,3 +568,51 @@ def test_marker_write_failure_is_logged_not_raised(monkeypatch, caplog):
 
     assert session.state == State.CONNECTED
     assert "Could not write provisioned marker" in caplog.text
+
+
+# -- factory_reset(): the in-process equivalent of scripts/factory_reset.sh,
+# called by device/button_listener.py's 6s+-hold action
+
+
+def test_factory_reset_removes_an_existing_provisioned_marker(tmp_path, monkeypatch):
+    marker_path = tmp_path / "provisioned"
+    marker_path.write_text("teton-deadbeef\n")
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(marker_path))
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    session.factory_reset()
+
+    assert not marker_path.exists()
+
+
+def test_factory_reset_with_no_marker_present_does_not_raise(tmp_path, monkeypatch):
+    marker_path = tmp_path / "provisioned"
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(marker_path))
+    assert not marker_path.exists()
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    session.factory_reset()  # must not raise
+
+
+def test_factory_reset_deletes_both_saved_connection_profiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(tmp_path / "provisioned"))
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    deleted = []
+    monkeypatch.setattr(session._nm, "delete_connection", lambda name: deleted.append(name))
+
+    session.factory_reset()
+
+    assert deleted == [provisioning_session.TARGET_CONNECTION_NAME, provisioning_session.AP_CONNECTION_NAME]
+
+
+def test_factory_reset_marker_removal_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    marker_path = tmp_path / "provisioned"
+    marker_path.write_text("teton-deadbeef\n")
+    monkeypatch.setattr(provisioning_session, "PROVISIONED_MARKER_PATH", str(marker_path))
+
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    with monkeypatch.context() as m:
+        m.setattr(provisioning_session.os, "remove", lambda *a, **k: (_ for _ in ()).throw(OSError("Permission denied")))
+        with caplog.at_level("WARNING", logger="teton.session"):
+            session.factory_reset()  # must not raise
+    assert "could not remove provisioned marker" in caplog.text

@@ -37,7 +37,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
 import crypto_utils as crypto
 import qr_display
-from network_manager import ApConfig, NetworkManager
+from network_manager import AP_CONNECTION_NAME, TARGET_CONNECTION_NAME, ApConfig, NetworkManager
 
 logger = logging.getLogger("teton.session")
 
@@ -375,6 +375,38 @@ class ProvisioningSession:
             logger.info("Wrote provisioned marker at %s", PROVISIONED_MARKER_PATH)
         except OSError as exc:
             logger.warning("Could not write provisioned marker at %s: %s", PROVISIONED_MARKER_PATH, exc)
+
+    def factory_reset(self) -> None:
+        """Puts an already-provisioned device back into setup mode:
+        removes the provisioned marker and deletes both saved
+        connection profiles (the facility network, and the setup AP
+        itself in case a prior run was interrupted before anyone ever
+        submitted credentials). The same three steps
+        scripts/factory_reset.sh already performs from a shell prompt,
+        reimplemented here, not shared with it, since that script runs
+        standalone via sudo and this runs inside the same long-lived
+        process as everything else in this class (see
+        device/button_listener.py, the only other caller today). Kept
+        deliberately small and duplicated rather than unifying the two,
+        see docs/DEVELOPMENT_LOG.md.
+
+        Does not bring the setup AP back up or restart anything itself;
+        a caller that wants the device actually back in setup mode
+        right now, not just on its next boot, has to do that
+        separately (button_listener.py's factory-reset action calls
+        "systemctl restart" after this, the in-process equivalent of
+        the shell script's own last step)."""
+        try:
+            if os.path.exists(PROVISIONED_MARKER_PATH):
+                os.remove(PROVISIONED_MARKER_PATH)
+                logger.info("Factory reset: removed provisioned marker at %s", PROVISIONED_MARKER_PATH)
+            else:
+                logger.info("Factory reset: no provisioned marker at %s (already reset, or never provisioned)", PROVISIONED_MARKER_PATH)
+        except OSError as exc:
+            logger.warning("Factory reset: could not remove provisioned marker at %s: %s", PROVISIONED_MARKER_PATH, exc)
+        self._nm.delete_connection(TARGET_CONNECTION_NAME)
+        self._nm.delete_connection(AP_CONNECTION_NAME)
+        logger.info("Factory reset: removed saved connection profiles, device is back in setup mode")
 
     def status(self) -> dict:
         return {
