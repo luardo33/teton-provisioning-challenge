@@ -48,12 +48,23 @@ GET /api/debug/pin exists only in simulate mode, so the automated demo
 and test harness can learn the PIN the way a real technician reads it
 off the screen, without a human present. It is not registered, in any
 form, outside simulate mode.
+
+The setup AP this process brings up in run() closes itself after
+TETON_AP_WINDOW_S seconds if nobody has successfully provisioned by
+then (see _exit_after_ap_window_expires below), not just after a
+successful join. This is what makes the button-instead-of-PIN
+prototype's 3-6s "open the AP" action (device/button_listener.py,
+feature/button-instead-of-pin branch, not part of this submission) a
+bounded window rather than a standing one; see docs/ARCHITECTURE.md
+section 6/7. The PIN above is unaffected either way, both flows go
+through the same /api/provision check.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import signal
 import ssl
 import sys
 import threading
@@ -146,6 +157,17 @@ EXIT_ON_SUCCESS = os.environ.get("TETON_EXIT_ON_SUCCESS", "1") != "0"
 # least once before this server disappears out from under it; 5s is
 # generous margin over that 1s interval, not a tuned minimum.
 EXIT_GRACE_S = float(os.environ.get("TETON_EXIT_GRACE_S", "5"))
+# How long the setup AP stays up with no successful join yet, before
+# this process closes it and exits on its own, same as a successful
+# join does (see _exit_after_ap_window_expires below). Without this, a
+# device whose AP was opened by a button press (or that is just never
+# approached) would sit with the AP, and everything reachable on it,
+# up indefinitely. 300s (5 minutes) by design, not 2: a technician
+# still has to scan the QR, check the fingerprint, and type the real
+# facility SSID/password/PIN by hand, and 2 minutes is tight for that
+# without feeling rushed. 0 (or negative) disables this and restores
+# the old always-open-until-success behavior.
+AP_WINDOW_S = float(os.environ.get("TETON_AP_WINDOW_S", "300"))
 
 session = ProvisioningSession(interface=INTERFACE, simulate=SIMULATE)
 
@@ -344,6 +366,52 @@ def _exit_after_success(session: ProvisioningSession, main_server, captive_serve
     main_server.shutdown()
 
 
+def _exit_after_ap_window_expires(
+    session: ProvisioningSession,
+    main_server,
+    captive_server,
+    window_s: float,
+    reset_event: threading.Event,
+    poll_interval_s: float = 0.2,
+) -> None:
+    """Closes the setup AP (shuts both servers down, the same way a
+    successful join does) if nobody provisions within window_s of this
+    being called. Exists so the button-instead-of-PIN prototype's
+    "open the AP" action (device/button_listener.py, not part of this
+    submission) opens a bounded window, not a standing one; see
+    AP_WINDOW_S above and docs/ARCHITECTURE.md section 6/7.
+
+    reset_event lets something outside this thread (run()'s SIGUSR1
+    handler, which the button's "pressed again while the AP is
+    already up" case sends) restart the window from the moment of the
+    signal rather than from whenever this thread next happens to wake
+    up. Polling at poll_interval_s, instead of one long wait(), is what
+    makes that responsive without needing to interrupt a blocking
+    wait() already in progress.
+
+    Never closes anything once session.connected_event is set:
+    _exit_after_success (not this function) owns shutting down after
+    an actual successful join, including its own EXIT_GRACE_S delay so
+    the last status poll lands. This function only ever fires on the
+    "ran out the clock with no success" path, and does nothing at all
+    if that event is already set by the time it is called.
+    """
+    deadline = time.monotonic() + window_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if session.connected_event.wait(timeout=min(poll_interval_s, remaining)):
+            return  # successful join; _exit_after_success handles shutdown
+        if reset_event.is_set():
+            reset_event.clear()
+            deadline = time.monotonic() + window_s
+    logger.info("No successful join within %.0fs, closing the setup AP", window_s)
+    if captive_server is not None:
+        captive_server.shutdown()
+    main_server.shutdown()
+
+
 def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"):
     # The one line this process is otherwise missing: confirmation of
     # what TETON_WIFI_INTERFACE, TETON_SIMULATE, and TETON_CAPTIVE_PORT
@@ -400,6 +468,28 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
         threading.Thread(
             target=_exit_after_success,
             args=(session, main_server, captive_server, EXIT_GRACE_S),
+            daemon=True,
+        ).start()
+
+    if AP_WINDOW_S > 0:
+        reset_ap_window_event = threading.Event()
+
+        def _extend_ap_window(signum, frame) -> None:
+            # Signal handlers run on the main thread, interrupting
+            # whatever it was doing; keep this to the one thing that is
+            # safe to do from one here, setting a flag another thread
+            # polls (see _exit_after_ap_window_expires), not anything
+            # that itself blocks or allocates.
+            reset_ap_window_event.set()
+
+        # Sent by button_listener.py (feature/button-instead-of-pin
+        # branch) when the button is held 3-6s again while the AP is
+        # already up, so a technician who is taking a while does not
+        # get the AP closed on them mid-attempt.
+        signal.signal(signal.SIGUSR1, _extend_ap_window)
+        threading.Thread(
+            target=_exit_after_ap_window_expires,
+            args=(session, main_server, captive_server, AP_WINDOW_S, reset_ap_window_event),
             daemon=True,
         ).start()
 

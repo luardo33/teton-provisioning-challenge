@@ -302,6 +302,94 @@ def test_exit_after_success_tolerates_no_captive_server():
     app_module._exit_after_success(session, main_server, None, 0)  # must not raise
 
     main_thread.join(timeout=5)
+
+
+# -- the AP window (device/app.py's _exit_after_ap_window_expires): bounds
+# how long the setup AP stays up with nobody provisioned yet, so the
+# button-instead-of-PIN prototype's "open the AP" action
+# (device/button_listener.py, feature/button-instead-of-pin branch, not
+# part of this submission) opens it for a limited time, not forever
+
+
+def test_ap_window_closes_the_servers_if_nobody_provisions_in_time():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    captive_server, captive_thread = _make_test_server()
+
+    watcher = threading.Thread(
+        target=app_module._exit_after_ap_window_expires,
+        args=(session, main_server, captive_server, 0.3, threading.Event()),
+        daemon=True,
+    )
+    watcher.start()
+
+    watcher.join(timeout=5)
+    main_thread.join(timeout=5)
+    captive_thread.join(timeout=5)
+
+    assert not main_thread.is_alive()
+    assert not captive_thread.is_alive()
+
+
+def test_ap_window_does_not_close_the_servers_once_already_connected():
+    """If session.connected_event is already set by the time this runs
+    (a real join landed first), it must return immediately and leave
+    both servers alone for _exit_after_success to handle instead."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    captive_server, captive_thread = _make_test_server()
+    session.connected_event.set()
+
+    app_module._exit_after_ap_window_expires(session, main_server, captive_server, 0.1, threading.Event())
+
+    time.sleep(0.3)  # long enough that a bug here would have closed them by now
+    assert main_thread.is_alive()
+    assert captive_thread.is_alive()
+
+    main_server.shutdown()
+    captive_server.shutdown()
+    main_thread.join(timeout=5)
+    captive_thread.join(timeout=5)
+
+
+def test_ap_window_extends_when_the_reset_event_is_set_before_expiry():
+    """The button's "pressed again while the AP is already up" case
+    (run()'s SIGUSR1 handler) sets reset_event; the window must restart
+    from that moment rather than closing on the original deadline."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    captive_server, captive_thread = _make_test_server()
+    reset_event = threading.Event()
+
+    watcher = threading.Thread(
+        target=app_module._exit_after_ap_window_expires,
+        args=(session, main_server, captive_server, 0.3, reset_event),
+        daemon=True,
+    )
+    watcher.start()
+
+    time.sleep(0.2)  # inside the original 0.3s window
+    reset_event.set()  # extend before it would have expired
+
+    time.sleep(0.2)  # past the ORIGINAL deadline, inside the extended one
+    assert main_thread.is_alive(), "window should have been extended, not expired yet"
+
+    watcher.join(timeout=5)  # let the extended window actually run out
+    assert not main_thread.is_alive()
+    assert not captive_thread.is_alive()
+
+
+def test_ap_window_tolerates_no_captive_server():
+    """CAPTIVE_PORT=0 or a bind failure means captive_server is None;
+    this must not blow up trying to shut down something that was never
+    started, same as _exit_after_success already handles."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+
+    app_module._exit_after_ap_window_expires(session, main_server, None, 0.1, threading.Event())  # must not raise
+
+    main_thread.join(timeout=5)
+    assert not main_thread.is_alive()
     assert not main_thread.is_alive()
 
 
