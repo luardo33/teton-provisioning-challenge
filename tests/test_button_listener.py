@@ -11,7 +11,6 @@ logic itself" split as network_manager.py's --simulate mode.
 
 import os
 import sys
-from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
@@ -19,13 +18,10 @@ import button_listener
 from button_listener import (
     FACTORY_RESET_HOLD_S,
     OPEN_AP_HOLD_S,
+    Orchestrator,
     classify_press,
     iter_actions,
 )
-
-
-def _completed(returncode=0, stderr=""):
-    return MagicMock(returncode=returncode, stderr=stderr)
 
 
 # -- classify_press --------------------------------------------------------
@@ -116,52 +112,103 @@ def test_button_key_code_matches_evdev_key_f12_when_evdev_is_installed():
     assert button_listener.BUTTON_KEY_CODE == evdev.ecodes.KEY_F12
 
 
-# -- _is_service_active, _open_ap_window: the 3-6s action, now a real AP
-# start/extend through systemctl rather than a read-only check (see
-# docs/DEVELOPMENT_LOG.md on why the first version was just a check)
+# -- Orchestrator: tracks the one active attempt (or None) across
+# repeated button presses, now in-process rather than through
+# systemctl against a second, separately-running app.py (see
+# docs/DEVELOPMENT_LOG.md on why that earlier design was dropped)
 
 
-def test_is_service_active_true_when_systemctl_is_active_succeeds():
-    with patch("button_listener.subprocess.run", return_value=_completed(returncode=0)):
-        assert button_listener._is_service_active("teton-provisioning.service") is True
+class _FakeAttempt:
+    """Stands in for app.Attempt: a real one needs the actual Flask/
+    cryptography stack Orchestrator is deliberately decoupled from
+    (see _start_attempt's own docstring); these tests only care that
+    Orchestrator calls the right methods on whatever start_attempt()
+    handed it, not how a real Attempt implements them."""
+
+    def __init__(self, running=True):
+        self._running = running
+        self.extend_window_calls = 0
+        self.stop_calls = 0
+
+    def is_running(self):
+        return self._running
+
+    def extend_window(self):
+        self.extend_window_calls += 1
+
+    def stop(self):
+        self.stop_calls += 1
+        self._running = False
 
 
-def test_is_service_active_false_when_systemctl_is_active_fails():
-    with patch("button_listener.subprocess.run", return_value=_completed(returncode=3)):
-        assert button_listener._is_service_active("teton-provisioning.service") is False
+def test_open_ap_starts_a_new_attempt_when_none_is_running(monkeypatch):
+    fake = _FakeAttempt()
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: fake)
+    orchestrator = Orchestrator()
+
+    orchestrator.open_ap()
+
+    assert orchestrator._attempt is fake
 
 
-def test_open_ap_window_starts_the_service_when_not_already_active():
-    with patch("button_listener.subprocess.run", return_value=_completed(returncode=0)) as mock_run:
-        # First call is the is-active check (made to fail), second is
-        # whichever action follows from that.
-        mock_run.side_effect = [_completed(returncode=3), _completed(returncode=0)]
-        button_listener._open_ap_window("teton-provisioning.service")
+def test_open_ap_extends_instead_of_starting_a_new_attempt_when_one_is_already_running(monkeypatch):
+    running = _FakeAttempt(running=True)
+    started_a_new_one = []
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: started_a_new_one.append(1))
+    orchestrator = Orchestrator()
+    orchestrator._attempt = running
 
-    assert mock_run.call_count == 2
-    first_call_args = mock_run.call_args_list[0][0][0]
-    second_call_args = mock_run.call_args_list[1][0][0]
-    assert first_call_args[:2] == ["systemctl", "is-active"]
-    assert second_call_args[:2] == ["systemctl", "start"]
-    assert second_call_args[-1] == "teton-provisioning.service"
+    orchestrator.open_ap()
+
+    assert running.extend_window_calls == 1
+    assert started_a_new_one == []
 
 
-def test_open_ap_window_extends_instead_of_starting_when_already_active():
-    with patch("button_listener.subprocess.run") as mock_run:
-        mock_run.side_effect = [_completed(returncode=0), _completed(returncode=0)]
-        button_listener._open_ap_window("teton-provisioning.service")
+def test_open_ap_starts_fresh_if_the_previous_attempt_already_finished(monkeypatch):
+    finished = _FakeAttempt(running=False)
+    fresh = _FakeAttempt()
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: fresh)
+    orchestrator = Orchestrator()
+    orchestrator._attempt = finished
 
-    assert mock_run.call_count == 2
-    second_call_args = mock_run.call_args_list[1][0][0]
-    assert second_call_args[:2] == ["systemctl", "kill"]
-    assert "--signal=SIGUSR1" in second_call_args
-    assert second_call_args[-1] == "teton-provisioning.service"
+    orchestrator.open_ap()
+
+    assert finished.extend_window_calls == 0
+    assert orchestrator._attempt is fresh
 
 
-def test_open_ap_window_logs_a_warning_if_the_start_itself_fails(caplog):
-    with patch("button_listener.subprocess.run") as mock_run:
-        mock_run.side_effect = [_completed(returncode=3), _completed(returncode=1, stderr="nope")]
-        with caplog.at_level("WARNING"):
-            button_listener._open_ap_window("teton-provisioning.service")
+def test_factory_reset_stops_a_running_attempt_before_clearing_state(monkeypatch):
+    running = _FakeAttempt(running=True)
+    reset_calls = []
+    monkeypatch.setattr(button_listener, "_do_factory_reset", reset_calls.append)
+    orchestrator = Orchestrator()
+    orchestrator._attempt = running
 
-    assert "could not" in caplog.text.lower()
+    orchestrator.factory_reset("wlo1")
+
+    assert running.stop_calls == 1
+    assert reset_calls == ["wlo1"]
+    assert orchestrator._attempt is None
+
+
+def test_factory_reset_tolerates_no_attempt_having_ever_run(monkeypatch):
+    reset_calls = []
+    monkeypatch.setattr(button_listener, "_do_factory_reset", reset_calls.append)
+    orchestrator = Orchestrator()
+
+    orchestrator.factory_reset("wlo1")  # must not raise
+
+    assert reset_calls == ["wlo1"]
+    assert orchestrator._attempt is None
+
+
+def test_factory_reset_does_not_stop_an_attempt_that_already_finished_on_its_own(monkeypatch):
+    finished = _FakeAttempt(running=False)
+    monkeypatch.setattr(button_listener, "_do_factory_reset", lambda interface: None)
+    orchestrator = Orchestrator()
+    orchestrator._attempt = finished
+
+    orchestrator.factory_reset("wlo1")
+
+    assert finished.stop_calls == 0
+    assert orchestrator._attempt is None

@@ -11,28 +11,37 @@ own branch to prove out the button-instead-of-PIN design documented as
 future work in docs/ARCHITECTURE.md section 6, before deciding whether
 it is ever worth replacing the PIN with it for real.
 
-Design, matching docs/ARCHITECTURE.md section 6/7:
-  - Hold 3-6 seconds: bring the setup AP up if it is not already up
-    (systemctl start teton-provisioning.service, which runs app.py's
-    normal startup, unchanged), or, if it is already up, extend its
-    open window instead of trying to start it again (systemctl start
-    on an already-running unit is a no-op, it would not reset app.py's
-    own window clock; see app.py's _exit_after_ap_window_expires and
-    its SIGUSR1 handler in run(), which this sends via
-    "systemctl kill --signal=SIGUSR1"). AP_WINDOW_S in app.py (5
-    minutes by default) is what makes this a bounded window rather
-    than a standing one, which is what turns this 3-6s action from a
-    no-op check (its first version, see docs/DEVELOPMENT_LOG.md) into
-    an actual replacement for the PIN's "a human is at the device
-    right now" property.
-  - Hold 6+ seconds: factory reset, the same effect as running
-    scripts/factory_reset.sh by hand, via ProvisioningSession.factory_reset()
-    plus "systemctl restart" to actually bring the AP back up under a
-    fresh PIN/password/QR, the in-process equivalent of that script's
-    own last step. Deliberately immediate, not windowed by a further
-    button press: factory reset is already a deliberate 6+s hold, and
-    whoever just did that should see the device back in setup mode
-    right away, not have to press again.
+This module is now also the device's one always-on entry point
+(systemd/teton-provisioning.service's ExecStart, this branch), not a
+second process alongside app.py: Orchestrator below calls
+app.start_attempt() in-process to actually bring the AP up, instead of
+shelling out to systemctl against a separately-running app.py. An
+earlier version of this ran as two separate systemd units coordinating
+over systemctl calls and a SIGUSR1 signal; see docs/DEVELOPMENT_LOG.md
+for why that was dropped in favor of this.
+
+Design, matching docs/ARCHITECTURE.md section 6/7/8:
+  - Hold 3-6 seconds: bring the setup AP up if no attempt is already
+    running (Orchestrator.open_ap() calls app.start_attempt()), or, if
+    one is, extend its open window instead of starting a second one on
+    top of it (Attempt.extend_window(), app.py's
+    _exit_after_ap_window_expires). AP_WINDOW_S in app.py (5 minutes by
+    default) is what makes this a bounded window rather than a
+    standing one, which is what turns this 3-6s action from a no-op
+    check (its first version, see docs/DEVELOPMENT_LOG.md) into an
+    actual replacement for the PIN's "a human is at the device right
+    now" property.
+  - Hold 6+ seconds: factory reset
+    (Orchestrator.factory_reset()). Stops any attempt that happens to
+    be running (Attempt.stop()), then the same effect as running
+    scripts/factory_reset.sh by hand
+    (ProvisioningSession.factory_reset(): removes the provisioned
+    marker and the saved connection profiles). Deliberately does NOT
+    bring the AP back up itself: that would reopen it without going
+    through the same 3-6s gesture every other case needs, see
+    docs/DEVELOPMENT_LOG.md for the exact bug this fixes. The device is
+    left exactly as a never-provisioned one: no AP, waiting for the
+    next button press to open it, same as any other case.
   - Released before 3 seconds: nothing. This is the debounce: an
     accidental brush of the key must not do anything at all.
 
@@ -43,20 +52,24 @@ it reports a keyboard key (both are EV_KEY codes on an input device),
 which is what makes this stand-in a reasonable proxy for the real
 duration-classification logic, not just a toy.
 
-classify_press() and iter_actions() below have no dependency on evdev
-and no dependency on real hardware, so they are fully covered by
-tests/test_button_listener.py without anything installed beyond what
-the rest of this repo already needs. Only run()/main(), which actually
-open a real input device, import evdev, and only when called, so
-importing this module (for its testable functions, or from app.py
-later if this is ever wired in) never requires evdev to be installed.
+classify_press(), iter_actions(), and Orchestrator below have no
+dependency on evdev and no dependency on real hardware, so they are
+fully covered by tests/test_button_listener.py without anything
+installed beyond what the rest of this repo already needs.
+Orchestrator also does not import app.py (Flask, cryptography,
+werkzeug and all) at module load time: _start_attempt() below imports
+it lazily, the first time the button is actually pressed, so this
+always-on process stays light while idle, only paying for that import
+once it is actually needed. Only run()/main(), which actually open a
+real input device, import evdev, and only when called, so importing
+this module (for its testable functions) never requires evdev to be
+installed either.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import subprocess
 from typing import Callable, Iterable, Optional, Tuple
 
 logger = logging.getLogger("teton.button_listener")
@@ -133,88 +146,81 @@ def iter_actions(events: Iterable[Tuple[int, float]]) -> Iterable[Action]:
         # ignore.
 
 
-def _is_service_active(unit: str = "teton-provisioning.service") -> bool:
-    """True if systemd reports the unit active right now. Used to
-    decide, in _open_ap_window below, whether a 3-6s press should
-    start the service fresh or just extend the window of one already
-    running."""
-    result = subprocess.run(
-        ["systemctl", "is-active", "--quiet", unit],
-        check=False,
-    )
-    return result.returncode == 0
+def _start_attempt():
+    """Thin, monkeypatchable wrapper around app.start_attempt(), so
+    Orchestrator's own tests exercise its bookkeeping without needing
+    the real Flask/cryptography/werkzeug stack those tests have no
+    reason to touch. This is also where that stack is actually
+    imported, lazily, the first time the button is pressed rather than
+    at process startup (see this module's own top docstring): `import
+    app` triggers app.py's module-level Flask app/route construction,
+    so deferring it to here instead of this module's own top-level
+    imports is what keeps this always-on process light while idle."""
+    import app
+
+    return app.start_attempt()
 
 
-def _open_ap_window(unit: str = "teton-provisioning.service") -> None:
-    """The 3-6s button action: bring the setup AP up if it is not
-    already up, or extend its open window if it is.
+def _do_factory_reset(interface: str) -> None:
+    """A throwaway ProvisioningSession purely to call .factory_reset()
+    on (removes the provisioned marker and the saved connection
+    profiles; see provisioning_session.py). Never calls .start() on
+    it, so it never touches the real AP itself and cannot overwrite a
+    still-running attempt's own connection profile out from under it
+    (the risk an earlier version of this module's open-AP action hit,
+    see docs/DEVELOPMENT_LOG.md); Orchestrator.factory_reset() below
+    stops any running attempt first anyway, through its own Attempt
+    handle, before this is even called."""
+    import provisioning_session
 
-    "systemctl start" on a unit that is already active is a no-op; it
-    does not re-run app.py's startup or reset its AP_WINDOW_S clock
-    (device/app.py), so a second press while the AP is already up
-    would otherwise do nothing useful, right when a technician taking
-    a while is the one case this should help. "systemctl kill
-    --signal=SIGUSR1" delivers that signal to the unit's own running
-    process, which app.py's run() installs a handler for specifically
-    to restart its window from that moment (see
-    app.py._exit_after_ap_window_expires).
+    provisioning_session.ProvisioningSession(interface=interface, simulate=False).factory_reset()
 
-    Does not generate a fresh PIN/password/QR of its own, and does not
-    construct a ProvisioningSession to do so: that would be a second,
-    independent object/process from the one app.py is actually
-    running, and calling anything like start_access_point() on it
-    would silently overwrite the real AP's connection profile with a
-    password nobody has seen printed anywhere (caught in this module's
-    first draft, see docs/DEVELOPMENT_LOG.md). systemctl start/kill,
-    acting on the one real service, has no such risk.
-    """
-    if _is_service_active(unit):
-        result = subprocess.run(
-            ["systemctl", "kill", "--signal=SIGUSR1", unit],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            logger.info("Setup AP already up, extended its open window instead of restarting it")
+
+class Orchestrator:
+    """Tracks the one active provisioning attempt (or None) across
+    repeated button presses, for the life of this one always-on
+    process. Replaces the systemctl/SIGUSR1 coordination an earlier
+    version of this needed to reach app.py running as a second,
+    separately-started process; see docs/DEVELOPMENT_LOG.md."""
+
+    def __init__(self) -> None:
+        self._attempt = None
+
+    def _attempt_is_running(self) -> bool:
+        return self._attempt is not None and self._attempt.is_running()
+
+    def open_ap(self) -> None:
+        """The 3-6s button action: bring the setup AP up if no attempt
+        is already running, or extend its open window if one is.
+        Checking is_running() (rather than always starting a fresh
+        one) is what makes a second press while the AP is already up
+        extend it instead of silently replacing its session, keys, and
+        AP password out from under whoever is mid-attempt on the
+        previous one."""
+        if self._attempt_is_running():
+            self._attempt.extend_window()
+            logger.info("Setup AP already up, extended its open window instead of starting a new one")
         else:
-            logger.warning("Setup AP already up, but could not extend its window: %s", result.stderr.strip())
-    else:
-        result = subprocess.run(
-            ["systemctl", "start", unit],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            logger.info("Setup AP was not up, started %s", unit)
-        else:
-            logger.warning("Could not start %s: %s", unit, result.stderr.strip())
+            logger.info("Setup AP was not up, starting a new provisioning attempt")
+            self._attempt = _start_attempt()
 
-
-def _restart_service_into_setup_mode() -> None:
-    """The in-process equivalent of scripts/factory_reset.sh's own last
-    step. Deliberately a real "systemctl restart", not a reuse of
-    app.py's own startup code in this same process: a fresh PIN, AP
-    password, and QR are only generated by constructing a brand new
-    ProvisioningSession (see app.py's module-level run()), which means
-    the clean way to get one is for systemd to actually restart this
-    unit, not to fake that in place. Best-effort: if this is not
-    running under systemd at all (a bare `python3 button_listener.py`
-    during development), this just logs and does nothing further,
-    matching every other systemctl call already in this repo
-    (scripts/build_deb.sh's postinst, scripts/factory_reset.sh)."""
-    result = subprocess.run(
-        ["systemctl", "restart", "teton-provisioning.service"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        logger.warning(
-            "Could not restart teton-provisioning.service after a factory reset "
-            "(not running under systemd right now?): %s",
-            result.stderr.strip(),
+    def factory_reset(self, interface: str) -> None:
+        """The 6+s button action. Stops any attempt that happens to be
+        running right now, then clears the provisioned marker and
+        saved connection profiles. Deliberately does not start a new
+        attempt itself: the device is left exactly as a
+        never-provisioned one, AP down, waiting for the next 3-6s
+        press to open it, same as any other case (see this module's
+        own top docstring for the bug this fixes relative to an
+        earlier version that reopened the AP immediately here)."""
+        if self._attempt_is_running():
+            logger.info("Stopping the in-progress provisioning attempt for the factory reset")
+            self._attempt.stop()
+        _do_factory_reset(interface)
+        self._attempt = None
+        logger.info(
+            "Factory reset done. Device is back in setup mode, waiting for the next "
+            "button press to open the AP again."
         )
 
 
@@ -284,35 +290,23 @@ def run(
 
 
 def main() -> None:
-    """Entry point for running this standalone, alongside the real
-    teton-provisioning.service, e.g. `sudo python3 button_listener.py`.
-    Needs a live ProvisioningSession only for the 6+s factory-reset
-    action (session.factory_reset()); the 3-6s open-AP action
-    (_open_ap_window above) acts on the real teton-provisioning.service
-    unit directly through systemctl, not through a ProvisioningSession
-    object of its own, for the reason _open_ap_window's own docstring
-    explains. This prototype runs as a separate process from app.py
-    rather than a thread inside it (see this module's own top docstring
-    on scope); the session it builds here, simulate=False to match a
-    real device, is only for the purpose of having something to call
-    factory_reset() on, the real device state that method acts on (the
-    provisioned marker, the saved nmcli connection profiles) is the
-    same regardless of which process constructed the object that calls
-    it.
-    """
+    """Entry point for this module as the device's one always-on
+    process (systemd/teton-provisioning.service's ExecStart, this
+    branch): `sudo python3 button_listener.py`. Builds one
+    Orchestrator for the life of this process and wires its two
+    methods to the button's two actions; see this module's own top
+    docstring for why this, not app.py, is what systemd starts now."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    import provisioning_session
-
     interface = os.environ.get("TETON_WIFI_INTERFACE", "wlan0")
-    session = provisioning_session.ProvisioningSession(interface=interface, simulate=False)
     device_path = os.environ.get("TETON_BUTTON_DEVICE")
+    orchestrator = Orchestrator()
 
-    def _factory_reset() -> None:
-        session.factory_reset()
-        _restart_service_into_setup_mode()
-
-    run(on_open_ap=_open_ap_window, on_factory_reset=_factory_reset, device_path=device_path)
+    run(
+        on_open_ap=orchestrator.open_ap,
+        on_factory_reset=lambda: orchestrator.factory_reset(interface),
+        device_path=device_path,
+    )
 
 
 if __name__ == "__main__":
