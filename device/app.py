@@ -49,26 +49,39 @@ and test harness can learn the PIN the way a real technician reads it
 off the screen, without a human present. It is not registered, in any
 form, outside simulate mode.
 
-The setup AP this process brings up in run() closes itself after
-TETON_AP_WINDOW_S seconds if nobody has successfully provisioned by
-then (see _exit_after_ap_window_expires below), not just after a
-successful join. This is what makes the button-instead-of-PIN
-prototype's 3-6s "open the AP" action (device/button_listener.py,
-feature/button-instead-of-pin branch, not part of this submission) a
-bounded window rather than a standing one; see docs/ARCHITECTURE.md
-section 6/7. The PIN above is unaffected either way, both flows go
-through the same /api/provision check.
+The setup AP a provisioning attempt brings up (see start_attempt()
+below) closes itself after TETON_AP_WINDOW_S seconds if nobody has
+successfully provisioned by then (see _exit_after_ap_window_expires
+below), not just after a successful join. This is what makes the
+button-instead-of-PIN prototype's 3-6s "open the AP" action
+(device/button_listener.py, feature/button-instead-of-pin branch, not
+part of this submission) a bounded window rather than a standing one;
+see docs/ARCHITECTURE.md section 6/7. The PIN above is unaffected
+either way, both flows go through the same /api/provision check.
+
+start_attempt() is what makes one provisioning attempt restartable
+without restarting this whole process: button_listener.py (the same
+branch) is now the always-on process, and it calls start_attempt()
+itself, in the same process, each time the button opens the AP, and
+start_attempt()'s returned Attempt's .extend_window()/.stop() each
+time the button is pressed again or a factory reset happens. This
+replaced an earlier design with two separate systemd units
+coordinating over systemctl calls and a SIGUSR1 signal; see
+docs/DEVELOPMENT_LOG.md for why that was dropped in favor of this.
+run() below (the `python3 app.py` / scripts/demo.sh entry point) is
+unaffected either way: it still starts exactly one attempt and blocks
+until it is done, same observable behavior as before this existed.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import signal
 import ssl
 import sys
 import threading
 import time
+from dataclasses import dataclass
 
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.serving import WSGIRequestHandler, make_server
@@ -412,7 +425,173 @@ def _exit_after_ap_window_expires(
     main_server.shutdown()
 
 
-def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"):
+@dataclass
+class Attempt:
+    """A handle to one in-progress (or just-finished) provisioning
+    attempt, returned by start_attempt() below. Lets a long-lived
+    caller (button_listener.py's Orchestrator, feature/button-
+    instead-of-pin branch) start as many attempts as it wants across
+    its own lifetime, one at a time, without the caller's own process
+    ever exiting between them: extend_window()/stop() act directly on
+    this attempt's own threading.Event and servers, in the same
+    process, instead of the systemctl/SIGUSR1 round-trip an earlier
+    version of this design needed to reach a second process; see
+    docs/DEVELOPMENT_LOG.md."""
+
+    thread: threading.Thread
+    _reset_event: threading.Event
+    _main_server: object
+    _captive_server: object
+
+    def is_running(self) -> bool:
+        """False once this attempt has finished on its own (a
+        successful join, or the AP window ran out), same as the old
+        design's "is teton-provisioning.service active" check, just
+        answered from this process's own state instead of a systemctl
+        call."""
+        return self.thread.is_alive()
+
+    def extend_window(self) -> None:
+        """The button's "pressed again while the AP is already up"
+        case: restart _exit_after_ap_window_expires's clock from now,
+        exactly as the old SIGUSR1 handler did, just called directly
+        since both sides are the same process now."""
+        self._reset_event.set()
+
+    def stop(self) -> None:
+        """Shuts this attempt down right now, regardless of
+        AP_WINDOW_S or whether anyone ever connected: the factory-reset
+        action's own use (see button_listener.Orchestrator), since a
+        6+s hold must take the AP down immediately, not wait out
+        whatever window is still open. Safe to call on an attempt that
+        already finished on its own; shutdown()/server_close() on an
+        already-stopped werkzeug server is a no-op, not an error."""
+        if self._captive_server is not None:
+            self._captive_server.shutdown()
+        self._main_server.shutdown()
+        self.thread.join(timeout=10)
+
+
+def start_attempt(
+    host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", key_path: str = "device.key"
+) -> Attempt:
+    """Starts one fresh provisioning attempt (a new ProvisioningSession,
+    its own PIN/AP password/QR, its own AP window) on a background
+    thread, and returns immediately with a handle to it rather than
+    blocking until it is done; see run() below for the blocking,
+    single-attempt-per-process entry point this itself replaces the
+    inside of.
+
+    Reassigns the module-level `session` (global, not a new indirection):
+    the Flask routes above already read that name dynamically on every
+    request, so pointing it at a fresh ProvisioningSession here is
+    enough for them to see this attempt's own PIN/keys, no further
+    wiring needed. A second call while a previous attempt's thread is
+    still alive would silently replace `session` out from under that
+    still-running attempt's own routes; callers (button_listener.py's
+    Orchestrator) are expected to check Attempt.is_running() first and
+    call extend_window() instead in that case, same discipline the
+    systemctl-based design needed for the same reason.
+    """
+    global session
+    session = ProvisioningSession(interface=INTERFACE, simulate=SIMULATE)
+
+    reset_ap_window_event = threading.Event()
+    ready = threading.Event()
+    handles: dict = {}
+
+    def _body() -> None:
+        pairing = session.start()
+        import qr_display
+
+        # flush=True matters here specifically: under systemd (or any
+        # run where stdout is not a tty), Python fully buffers stdout
+        # instead of flushing per line, so this banner, the only place
+        # the AP password, fingerprint, and PIN are shown, could sit
+        # unflushed in the buffer for as long as the process keeps
+        # running waiting for a configurator, invisible in
+        # `journalctl` the whole time. Caught on real hardware the
+        # first time this ran under systemd instead of an interactive
+        # terminal.
+        print(qr_display.render_qr_terminal(pairing), flush=True)
+        try:
+            qr_display.render_qr_png(pairing, "pairing_qr.png")
+            print("QR code also saved to pairing_qr.png", flush=True)
+        except Exception as exc:  # noqa: BLE001 - PNG rendering is a nice-to-have
+            logger.warning("Could not render QR PNG: %s", exc)
+
+        # The AP's real gateway IP is only known now, after
+        # session.start() brought the hotspot up (NetworkManager picks
+        # it, it is not always 192.168.4.1). Generate the cert here,
+        # with that real IP in its SAN, instead of relying on a cert
+        # made ahead of time with a guessed address: otherwise the
+        # browser's certificate warning is for the wrong address
+        # entirely, on top of being self-signed.
+        from urllib.parse import urlparse
+
+        import gen_cert
+
+        ap_ip = urlparse(pairing.server_url).hostname
+        gen_cert.generate_self_signed_cert(cert_path, key_path, ip_address=ap_ip)
+
+        captive_server = _start_captive_portal(host, pairing, secure_url=pairing.server_url)
+
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+        main_server = make_server(host, port, app, ssl_context=ctx, request_handler=_TimeoutWSGIRequestHandler)
+
+        handles["main_server"] = main_server
+        handles["captive_server"] = captive_server
+        ready.set()
+
+        if EXIT_ON_SUCCESS:
+            threading.Thread(
+                target=_exit_after_success,
+                args=(session, main_server, captive_server, EXIT_GRACE_S),
+                daemon=True,
+            ).start()
+
+        if AP_WINDOW_S > 0:
+            threading.Thread(
+                target=_exit_after_ap_window_expires,
+                args=(session, main_server, captive_server, AP_WINDOW_S, reset_ap_window_event),
+                daemon=True,
+            ).start()
+
+        logger.info("Serving setup page at %s", pairing.server_url)
+        main_server.serve_forever()
+        main_server.server_close()
+        if captive_server is not None:
+            captive_server.server_close()
+        logger.info("Provisioning attempt stopped")
+
+    thread = threading.Thread(target=_body, daemon=True)
+    thread.start()
+    # Bounded, not indefinite: session.start() makes real nmcli calls on
+    # real hardware, which can legitimately take a couple of seconds;
+    # 30s is generous slack over that, not a tuned minimum. If this
+    # somehow still isn't ready by then, the returned Attempt's
+    # .stop()/.is_running() would be acting on handles that were never
+    # populated; that would only happen alongside a real startup
+    # failure already logged above, not silently.
+    ready.wait(timeout=30)
+    return Attempt(
+        thread=thread,
+        _reset_event=reset_ap_window_event,
+        _main_server=handles.get("main_server"),
+        _captive_server=handles.get("captive_server"),
+    )
+
+
+def run():
+    """`python3 app.py` / scripts/demo.sh entry point: starts exactly
+    one attempt and blocks until it is done (a successful join, or the
+    AP window running out with nobody provisioned), same observable
+    behavior this process has always had. button_listener.py's
+    Orchestrator (feature/button-instead-of-pin branch) calls
+    start_attempt() directly instead, to start more than one across
+    its own longer lifetime; see that module and
+    docs/DEVELOPMENT_LOG.md."""
     # The one line this process is otherwise missing: confirmation of
     # what TETON_WIFI_INTERFACE, TETON_SIMULATE, and TETON_CAPTIVE_PORT
     # actually resolved to. Without it, mismatched env vars (the wrong
@@ -427,78 +606,8 @@ def run(host: str = "0.0.0.0", port: int = 8443, cert_path: str = "device.crt", 
         EXIT_ON_SUCCESS,
         EXIT_GRACE_S,
     )
-    pairing = session.start()
-    import qr_display
-
-    # flush=True matters here specifically: under systemd (or any run
-    # where stdout is not a tty), Python fully buffers stdout instead of
-    # flushing per line, so this banner, the only place the AP password,
-    # fingerprint, and PIN are shown, could sit unflushed in the buffer
-    # for as long as the process keeps running waiting for a
-    # configurator, invisible in `journalctl` the whole time. Caught on
-    # real hardware the first time this ran under systemd instead of an
-    # interactive terminal.
-    print(qr_display.render_qr_terminal(pairing), flush=True)
-    try:
-        qr_display.render_qr_png(pairing, "pairing_qr.png")
-        print("QR code also saved to pairing_qr.png", flush=True)
-    except Exception as exc:  # noqa: BLE001 - PNG rendering is a nice-to-have
-        logger.warning("Could not render QR PNG: %s", exc)
-
-    # The AP's real gateway IP is only known now, after session.start()
-    # brought the hotspot up (NetworkManager picks it, it is not always
-    # 192.168.4.1). Generate the cert here, with that real IP in its SAN,
-    # instead of relying on a cert made ahead of time with a guessed
-    # address: otherwise the browser's certificate warning is for the
-    # wrong address entirely, on top of being self-signed.
-    from urllib.parse import urlparse
-
-    import gen_cert
-
-    ap_ip = urlparse(pairing.server_url).hostname
-    gen_cert.generate_self_signed_cert(cert_path, key_path, ip_address=ap_ip)
-
-    captive_server = _start_captive_portal(host, pairing, secure_url=pairing.server_url)
-
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    main_server = make_server(host, port, app, ssl_context=ctx, request_handler=_TimeoutWSGIRequestHandler)
-
-    if EXIT_ON_SUCCESS:
-        threading.Thread(
-            target=_exit_after_success,
-            args=(session, main_server, captive_server, EXIT_GRACE_S),
-            daemon=True,
-        ).start()
-
-    if AP_WINDOW_S > 0:
-        reset_ap_window_event = threading.Event()
-
-        def _extend_ap_window(signum, frame) -> None:
-            # Signal handlers run on the main thread, interrupting
-            # whatever it was doing; keep this to the one thing that is
-            # safe to do from one here, setting a flag another thread
-            # polls (see _exit_after_ap_window_expires), not anything
-            # that itself blocks or allocates.
-            reset_ap_window_event.set()
-
-        # Sent by button_listener.py (feature/button-instead-of-pin
-        # branch) when the button is held 3-6s again while the AP is
-        # already up, so a technician who is taking a while does not
-        # get the AP closed on them mid-attempt.
-        signal.signal(signal.SIGUSR1, _extend_ap_window)
-        threading.Thread(
-            target=_exit_after_ap_window_expires,
-            args=(session, main_server, captive_server, AP_WINDOW_S, reset_ap_window_event),
-            daemon=True,
-        ).start()
-
-    logger.info("Serving setup page at %s", pairing.server_url)
-    main_server.serve_forever()
-    main_server.server_close()
-    if captive_server is not None:
-        captive_server.server_close()
-    logger.info("Provisioning service stopped")
+    attempt = start_attempt()
+    attempt.thread.join()
 
 
 if __name__ == "__main__":

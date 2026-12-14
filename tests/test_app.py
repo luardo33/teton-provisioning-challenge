@@ -393,6 +393,83 @@ def test_ap_window_tolerates_no_captive_server():
     assert not main_thread.is_alive()
 
 
+# -- start_attempt()/Attempt: what lets button_listener.py's always-on
+# process (feature/button-instead-of-pin branch) start more than one
+# provisioning attempt across its own lifetime, one at a time, without
+# the systemctl/SIGUSR1 round trip an earlier version of this needed to
+# reach a second process; see docs/DEVELOPMENT_LOG.md.
+
+
+def _start_test_attempt(monkeypatch, **overrides):
+    """Every test below needs CAPTIVE_PORT disabled (no root for port
+    80 in CI) and a free, unprivileged main port, plus throwaway
+    cert/key paths so a test run never writes device.crt/device.key
+    into the repo's own working directory. simulate mode is already
+    the suite-wide default (see SIMULATE's own env-var default), so
+    this never touches real nmcli."""
+    monkeypatch.setattr(app_module, "CAPTIVE_PORT", 0)
+    kwargs = {"host": "127.0.0.1", "port": _free_tcp_port()}
+    kwargs.update(overrides)
+    return app_module.start_attempt(**kwargs)
+
+
+def test_start_attempt_returns_a_running_attempt(monkeypatch, tmp_path):
+    attempt = _start_test_attempt(
+        monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
+    )
+    try:
+        assert attempt.is_running()
+    finally:
+        attempt.stop()
+
+
+def test_start_attempt_stop_shuts_the_attempt_down(monkeypatch, tmp_path):
+    attempt = _start_test_attempt(
+        monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
+    )
+    attempt.stop()
+    assert not attempt.is_running()
+
+
+def test_start_attempt_assigns_a_fresh_module_level_session(monkeypatch, tmp_path):
+    """The Flask routes above read the module-level `session` name
+    dynamically on every request; start_attempt() has to actually
+    reassign it (not some separate holder) for a second attempt's own
+    PIN/keys to be what they see."""
+    previous_session = app_module.session
+    attempt = _start_test_attempt(
+        monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
+    )
+    try:
+        assert app_module.session is not previous_session
+        assert app_module.session.pin_for_testing() != previous_session.pin_for_testing()
+    finally:
+        attempt.stop()
+
+
+def test_start_attempt_extend_window_keeps_a_short_window_from_closing(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module, "AP_WINDOW_S", 0.3)
+    attempt = _start_test_attempt(
+        monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
+    )
+    try:
+        time.sleep(0.2)  # inside the original 0.3s window
+        attempt.extend_window()
+        time.sleep(0.2)  # past the ORIGINAL deadline, inside the extended one
+        assert attempt.is_running(), "window should have been extended, not expired yet"
+    finally:
+        attempt.stop()
+
+
+def test_start_attempt_closes_itself_once_its_ap_window_runs_out(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module, "AP_WINDOW_S", 0.2)
+    attempt = _start_test_attempt(
+        monkeypatch, cert_path=str(tmp_path / "d.crt"), key_path=str(tmp_path / "d.key")
+    )
+    attempt.thread.join(timeout=5)
+    assert not attempt.is_running()
+
+
 # -- /api/provision rate limiting: a second device on the AP must not be
 # able to lock the real technician out by spamming garbage submissions
 
