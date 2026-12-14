@@ -1,3 +1,4 @@
+import http.client
 import os
 import socket
 import sys
@@ -221,6 +222,45 @@ def test_server_shutdown_does_not_hang_on_an_idle_connection(monkeypatch):
         assert shutdown_done.is_set(), "server.shutdown() hung on an idle connection"
     finally:
         idle_socket.close()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_timeout_request_handler_does_not_cut_off_a_slow_but_active_response(monkeypatch):
+    """_TimeoutWSGIRequestHandler's timeout bounds socket reads (the idle
+    connection above), not wall-clock time spent inside the view itself.
+    Checked directly rather than assumed: real-hardware concern raised
+    after adding this handler to both make_server() calls in app.py
+    (device/app.py, _start_captive_portal and run()) was whether a view
+    doing real work for longer than `timeout` (subprocess calls to
+    nmcli, in /api/provision's case, though that work actually runs in a
+    background thread, see provisioning_session.receive_credentials) could
+    have its own response killed. socket.settimeout() only fires on a
+    blocking socket call (recv/send/accept); a view that is simply slow
+    without touching the socket never trips it. This proves that
+    directly: a view that sleeps longer than the timeout, with no socket
+    I/O of its own in between, still returns its real response."""
+    monkeypatch.setattr(app_module._TimeoutWSGIRequestHandler, "timeout", 2)
+
+    stub_app = Flask("teton-test-stub")
+
+    @stub_app.get("/slow")
+    def _slow():
+        time.sleep(4)  # longer than the 2s handler timeout above
+        return "done"
+
+    server = make_server("127.0.0.1", 0, stub_app, request_handler=app_module._TimeoutWSGIRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        conn = http.client.HTTPConnection(*server.server_address, timeout=10)
+        conn.request("GET", "/slow")
+        resp = conn.getresponse()
+        assert resp.status == 200
+        assert resp.read() == b"done"
+    finally:
+        server.shutdown()
         server.server_close()
         thread.join(timeout=5)
 
