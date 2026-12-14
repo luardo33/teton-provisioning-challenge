@@ -391,11 +391,11 @@ def test_start_limits_the_ap_to_a_single_client(monkeypatch):
 def test_start_clears_a_stale_dhcp_lease_before_the_ap_comes_up(monkeypatch):
     """Real-hardware finding: remove_single_client_limit() only ever ran
     after a join attempt, as teardown. A process killed before reaching
-    that point (a `kill -9` of a stuck process being the actual case,
-    see docs/DEVELOPMENT_LOG.md) left a lease file behind that then
-    blocked the very next fresh AP's only allowed DHCP slot. start() now
-    clears it directly, before start_access_point(), the same timing
-    constraint as prestage_captive_dns and limit_ap_to_single_client."""
+    that point (a `kill -9` of a stuck process being the actual case)
+    left a lease file behind that then blocked the very next fresh
+    AP's only allowed DHCP slot. start() now clears it directly, before
+    start_access_point(), the same timing constraint as
+    prestage_captive_dns and limit_ap_to_single_client."""
     session = ProvisioningSession(interface="wlan0", simulate=True)
     calls = []
     monkeypatch.setattr(

@@ -7,11 +7,11 @@ button_listener.py, not app.py directly) or breaking its own syntax in
 a future edit. An earlier version of this design packaged a second,
 separate always-on watcher unit with its own test file for these same
 properties; both were folded into this one unit and this one test
-file when button_listener.py became the thing systemd itself starts,
-see docs/DEVELOPMENT_LOG.md. Not application code, but a real repo
-artifact a technician will actually install, so it gets the same "a
-test has to exist and actually run" treatment as everything else (see
-CLAUDE.md's quality gates).
+file when button_listener.py became the thing systemd itself starts.
+Not application code, but a real repo artifact a technician will
+actually install, so it gets the same "a test has to exist and
+actually run" treatment as everything else (see CLAUDE.md's quality
+gates).
 """
 
 import os
@@ -64,7 +64,7 @@ def test_is_not_gated_by_the_provisioned_marker():
     here: this unit must start whether or not the device is already
     provisioned, since its 6+s factory-reset action is the only way to
     get an already-provisioned device back into setup mode from the
-    button (see docs/ARCHITECTURE.md section 6/7/8). A
+    button (see docs/DESIGN_DISCUSSION.md items 1-3). A
     ConditionPathExists= copied in from an earlier, provisioning-only
     version of this unit would silently disable the button on every
     already-provisioned device."""

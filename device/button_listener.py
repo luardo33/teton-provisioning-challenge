@@ -6,10 +6,9 @@ read through the kernel's raw input layer (evdev), since the laptop
 this runs on for testing has no GPIO header to wire a real button to.
 A real GPIO button has still not been tried, only this keyboard
 stand-in. This is what `master` now ships: the earlier PIN-based flow
-has been removed from app.py/provisioning_session.py (see
-docs/DEVELOPMENT_LOG.md) in favor of the button's own
-physical-presence guarantee, validated on real hardware, see README.md
-and evidence/.
+has been removed from app.py/provisioning_session.py in favor of the
+button's own physical-presence guarantee, validated on real hardware,
+see README.md and evidence/.
 
 This module is also the device's one always-on entry point
 (systemd/teton-provisioning.service's ExecStart), not a second process
@@ -17,10 +16,9 @@ alongside app.py: Orchestrator below calls app.start_attempt()
 in-process to actually bring the AP up, instead of shelling out to
 systemctl against a separately-running app.py. An earlier version of
 this ran as two separate systemd units coordinating over systemctl
-calls and a SIGUSR1 signal; see docs/DEVELOPMENT_LOG.md for why that
-was dropped in favor of this.
+calls and a SIGUSR1 signal, dropped in favor of this.
 
-Design, matching docs/ARCHITECTURE.md section 6/7/8:
+Design, matching docs/DESIGN_DISCUSSION.md items 1-3:
   - Hold 3-6 seconds: bring the setup AP up if no attempt is already
     running (Orchestrator.open_ap() calls app.start_attempt()), or, if
     one is, extend its open window instead of starting a second one on
@@ -28,9 +26,8 @@ Design, matching docs/ARCHITECTURE.md section 6/7/8:
     _exit_after_ap_window_expires). AP_WINDOW_S in app.py (5 minutes by
     default) is what makes this a bounded window rather than a
     standing one, which is what turns this 3-6s action from a no-op
-    check (its first version, see docs/DEVELOPMENT_LOG.md) into an
-    actual replacement for the PIN's "a human is at the device right
-    now" property. Does nothing at all if the device is already
+    check (its first version) into an actual replacement for the
+    PIN's "a human is at the device right now" property. Does nothing at all if the device is already
     provisioned (_is_provisioned()): see that function's own docstring
     for why this always-on process has to enforce that itself, instead
     of relying on the boot-time gate master's one-shot service uses.
@@ -41,10 +38,9 @@ Design, matching docs/ARCHITECTURE.md section 6/7/8:
     (ProvisioningSession.factory_reset(): removes the provisioned
     marker and the saved connection profiles). Deliberately does NOT
     bring the AP back up itself: that would reopen it without going
-    through the same 3-6s gesture every other case needs, see
-    docs/DEVELOPMENT_LOG.md for the exact bug this fixes. The device is
-    left exactly as a never-provisioned one: no AP, waiting for the
-    next button press to open it, same as any other case.
+    through the same 3-6s gesture every other case needs. Fixed: the
+    device is left exactly as a never-provisioned one, no AP, waiting
+    for the next button press to open it, same as any other case.
   - Released before 3 seconds: nothing. This is the debounce: an
     accidental brush of the key must not do anything at all.
 
@@ -183,8 +179,8 @@ def _is_provisioned() -> bool:
     service once this marker existed. This service is always on, to
     watch the button, so there is no boot-time gate to rely on; this
     check is what replaces it, enforced per button press instead of
-    per boot. See docs/DEVELOPMENT_LOG.md for the gap this closes: an
-    earlier version of this method started a fresh attempt on any
+    per boot. This closes a gap: an earlier version of this method
+    started a fresh attempt on any
     3-6s press regardless of provisioned state, which let anyone who
     could touch the button pull an already-working device back into
     setup mode."""
@@ -199,9 +195,9 @@ def _do_factory_reset(interface: str) -> None:
     profiles; see provisioning_session.py). Never calls .start() on
     it, so it never touches the real AP itself and cannot overwrite a
     still-running attempt's own connection profile out from under it
-    (the risk an earlier version of this module's open-AP action hit,
-    see docs/DEVELOPMENT_LOG.md); Orchestrator.factory_reset() below
-    stops any running attempt first anyway, through its own Attempt
+    (the risk an earlier version of this module's open-AP action hit);
+    Orchestrator.factory_reset() below stops any running attempt first
+    anyway, through its own Attempt
     handle, before this is even called."""
     import provisioning_session
 
@@ -213,7 +209,7 @@ class Orchestrator:
     repeated button presses, for the life of this one always-on
     process. Replaces the systemctl/SIGUSR1 coordination an earlier
     version of this needed to reach app.py running as a second,
-    separately-started process; see docs/DEVELOPMENT_LOG.md."""
+    separately-started process."""
 
     def __init__(self) -> None:
         self._attempt = None
@@ -280,8 +276,7 @@ class Orchestrator:
 # a laptop's actual built-in keyboard on virtually every x86 machine,
 # so _pick_preferred_device below prefers a candidate with this exact
 # name over any other candidate, when both report the button's key
-# code. See docs/DEVELOPMENT_LOG.md for the real-hardware session
-# this came from.
+# code.
 PREFERRED_DEVICE_NAMES = ("AT Translated Set 2 keyboard",)
 
 

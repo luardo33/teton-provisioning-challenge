@@ -21,7 +21,7 @@ unit itself; PROVISIONED_MARKER_PATH below is instead checked per
 button press, by button_listener.py's Orchestrator.open_ap(). An
 earlier version of this design ran app.py directly under systemd with
 a boot-time ConditionPathExists= gate on this same marker, before the
-button and its always-on watcher existed; see docs/DEVELOPMENT_LOG.md.
+button and its always-on watcher existed.
 """
 
 from __future__ import annotations
@@ -441,8 +441,7 @@ class ProvisioningSession:
         standalone via sudo and this runs inside the same long-lived
         process as everything else in this class (see
         device/button_listener.py, the only other caller today). Kept
-        deliberately small and duplicated rather than unifying the two,
-        see docs/DEVELOPMENT_LOG.md.
+        deliberately small and duplicated rather than unifying the two.
 
         Does not bring the setup AP back up or restart anything itself;
         a caller that wants the device actually back in setup mode

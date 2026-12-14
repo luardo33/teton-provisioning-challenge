@@ -41,8 +41,9 @@ physically holding the button for 3-6s (see device/button_listener.py),
 which is the same physical-presence guarantee a PIN would provide.
 An earlier version of this design used a one-time PIN instead, before
 the button existed; see provisioning_session.receive_credentials's own
-docstring and docs/ARCHITECTURE.md section 3 and section 6 item 8 for
-the fuller reasoning, including why the fingerprint-confirmation step
+docstring and docs/ARCHITECTURE.md section 3 and
+docs/DESIGN_DISCUSSION.md item 3 for the fuller reasoning, including
+why the fingerprint-confirmation step
 stays regardless (it guards against a different thing, a rogue
 device, that physical access to a button does nothing to rule out).
 
@@ -51,7 +52,7 @@ below) closes itself after TETON_AP_WINDOW_S seconds if nobody has
 successfully provisioned by then (see _exit_after_ap_window_expires
 below), not just after a successful join. This is what makes
 button_listener.py's 3-6s "open the AP" action a bounded window
-rather than a standing one; see docs/ARCHITECTURE.md section 6/7.
+rather than a standing one; see docs/DESIGN_DISCUSSION.md items 1-2.
 
 start_attempt() is what makes one provisioning attempt restartable
 without restarting this whole process: button_listener.py is now the
@@ -60,8 +61,8 @@ itself, in the same process, each time the button opens the AP, and
 start_attempt()'s returned Attempt's .extend_window()/.stop() each
 time the button is pressed again or a factory reset happens. This
 replaced an earlier design with two separate systemd units
-coordinating over systemctl calls and a SIGUSR1 signal; see
-docs/DEVELOPMENT_LOG.md for why that was dropped in favor of this.
+coordinating over systemctl calls and a SIGUSR1 signal, dropped in
+favor of this.
 run() below (the `python3 app.py` / scripts/demo.sh entry point) is
 unaffected either way: it still starts exactly one attempt and blocks
 until it is done, same observable behavior as before this existed.
@@ -154,7 +155,7 @@ PROVISION_RATE_LIMIT_WINDOW_S = float(os.environ.get("TETON_PROVISION_RATE_LIMIT
 # docstring and PROVISIONED_MARKER_PATH). EXIT_ON_SUCCESS is what
 # actually fulfills that: without it, app.py used to keep serving
 # forever after a successful join, with no one watching, until a
-# technician killed it by hand. See docs/DEVELOPMENT_LOG.md's history on this.
+# technician killed it by hand.
 # Settable to "0" to keep the old behavior, mainly useful for a manual
 # session where you want to keep the page up after success to read logs.
 EXIT_ON_SUCCESS = os.environ.get("TETON_EXIT_ON_SUCCESS", "1") != "0"
@@ -288,7 +289,7 @@ class _TimeoutWSGIRequestHandler(WSGIRequestHandler):
     waits for exactly that) blocked forever too. http.server's own
     handle_one_request() already catches a TimeoutError on this
     connection and closes it, which is enough for the loop to cycle and
-    actually see the shutdown flag. See docs/DEVELOPMENT_LOG.md."""
+    actually see the shutdown flag."""
 
     timeout = 10
 
@@ -341,7 +342,7 @@ def _exit_after_success(session: ProvisioningSession, main_server, captive_serve
     systemd/teton-provisioning.service uses Restart=on-failure, not
     Restart=always: that unit was already written for a one-shot,
     once-per-boot process, this is what makes app.py actually behave
-    like one. See docs/DEVELOPMENT_LOG.md for the history of this gap.
+    like one.
 
     Never fires on a failed attempt, including one that is about to be
     retried (session.connected_event is only set on the CONNECTED
@@ -371,13 +372,13 @@ def _exit_after_ap_window_expires(
     (session.close_ap()), if nobody provisions within window_s of
     this being called. Exists so the button's "open the AP" action
     (device/button_listener.py) opens a bounded window, not a standing
-    one; see AP_WINDOW_S above and docs/ARCHITECTURE.md section 6/7.
+    one; see AP_WINDOW_S above and docs/DESIGN_DISCUSSION.md items 1-2.
 
     Closing session.close_ap() here, not just the servers, is a fix,
     not the original behavior: an earlier version only shut the
     servers down, which left the actual Wi-Fi hotspot broadcasting
     and joinable, with nothing listening behind it, until the next
-    button press replaced it. See docs/DEVELOPMENT_LOG.md.
+    button press replaced it.
 
     reset_event lets something outside this thread
     (button_listener.py's Orchestrator, via the Attempt handle's
@@ -421,8 +422,7 @@ class Attempt:
     caller's own process ever exiting between them: extend_window()/stop()
     act directly on this attempt's own threading.Event and servers, in the same
     process, instead of the systemctl/SIGUSR1 round-trip an earlier
-    version of this design needed to reach a second process; see
-    docs/DEVELOPMENT_LOG.md."""
+    version of this design needed to reach a second process."""
 
     thread: threading.Thread
     _reset_event: threading.Event
@@ -575,9 +575,7 @@ def run():
     AP window running out with nobody provisioned), same observable
     behavior this process has always had. button_listener.py's
     Orchestrator calls start_attempt() directly instead, to start more
-    than one across
-    its own longer lifetime; see that module and
-    docs/DEVELOPMENT_LOG.md."""
+    than one across its own longer lifetime; see that module."""
     # The one line this process is otherwise missing: confirmation of
     # what TETON_WIFI_INTERFACE, TETON_SIMULATE, and TETON_CAPTIVE_PORT
     # actually resolved to. Without it, mismatched env vars (the wrong

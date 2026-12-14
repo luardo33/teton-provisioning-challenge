@@ -36,7 +36,7 @@
 # the same three steps.
 #
 # A reset run this way (or by a future button/remote-trigger watcher,
-# see docs/ARCHITECTURE.md section 6, item 8) is otherwise invisible
+# see docs/DESIGN_DISCUSSION.md item 3) is otherwise invisible
 # the moment the terminal it ran in closes. It is logged to the system
 # journal below (logger -t teton-factory-reset) precisely so "was this
 # device ever factory reset, and when" can be answered from

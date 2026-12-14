@@ -41,10 +41,10 @@ TARGET_CONNECTION_NAME = "teton-target-network"
 # after deleting and rewriting a same-named keyfile connection, then
 # reloading, can report the secret as missing even though the keyfile on
 # disk already has it. See connect_to_network()'s retry around this exact
-# message, and docs/DEVELOPMENT_LOG.md for the full real-hardware writeup.
+# message, and CLAUDE.md's "Known gaps" for the current status.
 TARGET_SECRET_MISSING_MARKER = "Secrets were required, but not provided"
 
-# Confirmed a second time on real hardware (see docs/DEVELOPMENT_LOG.md): two attempts
+# Confirmed a second time on real hardware: two attempts
 # roughly 10 seconds apart, each doing its own delete/rewrite/reload,
 # both failed with this exact message. The join only succeeded once a
 # human restarted the whole setup AP and resubmitted close to a minute
@@ -68,10 +68,10 @@ TARGET_RETRY_BACKOFF_S = 5.0
 # the background thread in provisioning_session.py would never return,
 # and the technician would be stuck with no error and no way to retry
 # short of killing the process by hand. This was not confirmed with a
-# py-spy dump the way the earlier shutdown hang was (see
-# docs/DEVELOPMENT_LOG.md), so treat this as the best explanation found,
-# not a certainty, the same honesty TARGET_RETRY_BACKOFF_S above already
-# applies to a different nmcli flakiness finding. Chosen generously: any
+# py-spy dump the way the earlier shutdown hang was, so treat this as
+# the best explanation found, not a certainty, the same honesty
+# TARGET_RETRY_BACKOFF_S above already applies to a different nmcli
+# flakiness finding. Chosen generously: any
 # single nmcli call legitimately finishing in under half a minute is a
 # reasonable floor, well above connect_to_network's own 25s
 # default for the whole join, including this call.
@@ -433,8 +433,8 @@ class NetworkManager:
         only ever called right after a join attempt, as teardown before
         connecting to the target network. A process that never reaches
         that point, a `kill -9` of a stuck process being the concrete
-        case seen (see docs/DEVELOPMENT_LOG.md), leaves this exact file
-        behind. The next fresh start() then calls limit_ap_to_single_client
+        case seen, leaves this exact file behind. The next fresh
+        start() then calls limit_ap_to_single_client
         (dhcp-lease-max=1) against a dnsmasq instance whose lease file
         already has an entry in it from the dead session, so the very
         first real DHCP request on the new AP is refused, and the
@@ -570,6 +570,15 @@ class NetworkManager:
             f"id={TARGET_CONNECTION_NAME}\n"
             "type=wifi\n"
             f"interface-name={interface}\n"
+            # NetworkManager's own default for a new connection is
+            # autoconnect=true, so leaving this out would behave the
+            # same today. Written explicitly anyway: this is exactly
+            # the setting a brief facility Wi-Fi outage after a
+            # successful join relies on (NetworkManager reconnects on
+            # its own, this project is not involved), so it should not
+            # be left to an implicit default that could change. See
+            # docs/DESIGN_DISCUSSION.md item 5.
+            "autoconnect=true\n"
             "\n"
             "[wifi]\n"
             "mode=infrastructure\n"
@@ -587,8 +596,8 @@ class NetworkManager:
             # load" comment below). Writing 0 (NM_SETTING_SECRET_FLAG_NONE)
             # here makes that explicit in the file itself, so there is
             # nothing left to infer: this was seen as a plausible
-            # contributor to the real-hardware race, not a confirmed single
-            # cause, see docs/DEVELOPMENT_LOG.md.
+            # contributor to the real-hardware race, not a confirmed
+            # single cause.
             "psk-flags=0\n"
             "\n"
             "[ipv4]\n"
@@ -656,7 +665,7 @@ class NetworkManager:
         quick write. TARGET_RETRY_BACKOFF_S now puts a real wait in front
         of this function's own retry for that reason, a pragmatic
         response to what was observed, still not a confirmed root-cause
-        fix. See docs/DEVELOPMENT_LOG.md for the full writeup.
+        fix. See CLAUDE.md's "Known gaps" for the current status.
         """
         logger.info("Joining target network on interface=%s", interface)
         # Same idempotent cleanup as start_access_point(): expected to
@@ -717,7 +726,7 @@ class NetworkManager:
             # connection's secret as missing immediately after a
             # delete+rewrite (TARGET_SECRET_MISSING_MARKER), though the
             # exact root cause is still not confirmed, since nothing here
-            # runs under real nmcli in CI. See docs/DEVELOPMENT_LOG.md.
+            # runs under real nmcli in CI.
             self._run(["connection", "load", profile_path])
             if not self._wait_for_secret_loaded():
                 logger.debug(
@@ -735,7 +744,7 @@ class NetworkManager:
                     "Join failed with nmcli reporting the secret as "
                     "missing right after a reload, waiting %.0fs before "
                     "retrying once (known real-hardware timing issue, see "
-                    "docs/DEVELOPMENT_LOG.md)",
+                    "CLAUDE.md's Known gaps)",
                     TARGET_RETRY_BACKOFF_S,
                 )
                 self._run(["connection", "delete", TARGET_CONNECTION_NAME], best_effort=True)

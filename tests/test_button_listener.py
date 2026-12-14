@@ -115,10 +115,9 @@ def test_button_key_code_matches_evdev_key_f12_when_evdev_is_installed():
 # -- _pick_preferred_device: breaks a tie between several input
 # devices that all report the button's key code, found necessary on
 # real hardware where a touchpad vendor's auxiliary HID "keyboard"
-# interface declared KEY_F12 without ever emitting it (see
-# docs/DEVELOPMENT_LOG.md). Takes plain stand-ins with just a `.name`
-# attribute, not real evdev.InputDevice objects, so this needs no
-# evdev install and no real hardware either.
+# interface declared KEY_F12 without ever emitting it. Takes plain
+# stand-ins with just a `.name` attribute, not real evdev.InputDevice
+# objects, so this needs no evdev install and no real hardware either.
 
 
 class _FakeInputDevice:
@@ -152,8 +151,8 @@ def test_pick_preferred_device_handles_a_single_candidate():
 
 # -- Orchestrator: tracks the one active attempt (or None) across
 # repeated button presses, now in-process rather than through
-# systemctl against a second, separately-running app.py (see
-# docs/DEVELOPMENT_LOG.md on why that earlier design was dropped)
+# systemctl against a second, separately-running app.py (an earlier
+# design, since dropped)
 
 
 class _FakeAttempt:

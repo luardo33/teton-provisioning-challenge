@@ -2,12 +2,9 @@
 
 Context for any Claude Code session working in this repository. Keep this
 file short: every line here should change how an agent acts, otherwise it
-belongs in `docs/ARCHITECTURE.md`, `README.md`, or `docs/DEVELOPMENT_LOG.md`
-instead. In particular, the full history of every real bug found on real
-hardware, how it was diagnosed, and what was actually fixed versus
-mitigated, lives in `docs/DEVELOPMENT_LOG.md`, written for a human reader.
-Do not duplicate that narrative here, only its current, forward-looking
-consequence.
+belongs in `docs/ARCHITECTURE.md` or `README.md` instead. This file states
+current, forward-looking facts only, not the history of how each was
+found.
 
 ## What this is
 
@@ -23,16 +20,14 @@ application-layer encryption on top of WPA2. Full design rationale is in
   suite passing, no skips.
 - Real hardware: AP creation, real network join, captive portal,
   `/help`, auto-exit on success, and factory reset have all been
-  confirmed end to end on a real Ubuntu laptop. See
-  `docs/DEVELOPMENT_LOG.md` for every bug that was found getting there
-  and how each was fixed.
-- One item is not fully closed, read the `docs/DEVELOPMENT_LOG.md` entry
-  before touching it: the `nmcli ... Secrets were required, but not
-  provided` race on the target-network join. Mitigated with a
+  confirmed end to end on a real Ubuntu laptop.
+- One item is not fully closed: the `nmcli ... Secrets were required,
+  but not provided` race on the target-network join. Mitigated with a
   deliberate backoff (`TARGET_RETRY_BACKOFF_S` in
   `device/network_manager.py`) before the existing retry, not a
-  confirmed root-cause fix. Do not remove or shorten that backoff
-  without re-testing on real hardware.
+  confirmed root-cause fix; a real-hardware retest reproduced it again
+  with the backoff in place, so treat it as still open. Do not remove
+  or shorten that backoff without re-testing on real hardware.
 - The automatic captive-portal pop-up is confirmed working end to end
   on a real iPhone. A real Android phone (Samsung Galaxy S8) did not
   auto-pop-up after the QR scan, but completed a real provisioning
@@ -65,7 +60,7 @@ sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<iface> python3 app.py
 # systemd/teton-provisioning.service (see README.md's "Installing as a
 # systemd service" section): a 3-6s button hold opens the AP, 6+ seconds
 # factory-resets. There is no PIN anymore; the button hold is what
-# proves physical presence (docs/ARCHITECTURE.md section 6 item 8).
+# proves physical presence (docs/DESIGN_DISCUSSION.md item 3).
 ```
 
 ## Conventions
@@ -124,6 +119,13 @@ of how it looks:
 
 - The setup button is a held keyboard key (evdev), not a real GPIO
   button; see `device/button_listener.py` and `docs/BUTTON_TESTING.md`.
+- No status LED. This repo assumes a screen/console is always
+  available to show the QR, fingerprint, and state; a screenless
+  device would need both a fixed factory-printed identity key (not the
+  session's ephemeral one) and a status LED communicating mode, see
+  `docs/DESIGN_DISCUSSION.md` items 1 and 6. Neither is
+  implemented, since no test hardware available here has either a
+  secure element or addressable LEDs to validate a design against.
 - No fleet-level audit/reporting (status callback to Smith). Scaling
   notes are in `docs/ARCHITECTURE.md` section 6; don't build this
   speculatively until it's actually needed.
@@ -133,3 +135,11 @@ of how it looks:
   which is the only case this project targets, but swap for
   `waitress` or `gunicorn` before this ever needs to serve more than
   one session at once.
+- A failed join's retry does not extend the overall 300s AP window
+  (`AP_WINDOW_S`). `provisioning_session.py` restarts the setup AP for
+  the retry, but only `Attempt.extend_window()` in `app.py` pushes the
+  window deadline out, and that is only ever called from a repeated
+  button press while the AP is already up. A retry late in the window
+  can get cut off by the window's own unrelated expiry. Confirmed on
+  real hardware, see `docs/ARCHITECTURE.md` section 4. Workaround needs
+  no code change: press the button again for a fresh 300s window.

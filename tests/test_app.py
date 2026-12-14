@@ -154,8 +154,8 @@ def test_start_captive_portal_returns_the_running_server_on_success(monkeypatch)
 
 
 # -- app.py's own exit-after-success watcher: app.py is meant to run once
-# per boot and stop once it has actually done its job (see docs/DEVELOPMENT_LOG.md),
-# not keep serving forever after a successful join with no one watching
+# per boot and stop once it has actually done its job, not keep serving
+# forever after a successful join with no one watching
 
 
 def _make_test_server():
@@ -189,9 +189,9 @@ def test_server_shutdown_does_not_hang_on_an_idle_connection(monkeypatch):
     serve_forever() loop never gets back to select() to notice
     shutdown() was called, and _exit_after_success's call to it (which
     waits for exactly that) hangs forever too, see
-    device.app._TimeoutWSGIRequestHandler and
-    docs/DEVELOPMENT_LOG.md. This reproduces that exact situation with a
-    raw idle socket and proves shutdown() still returns."""
+    device.app._TimeoutWSGIRequestHandler. This reproduces that exact
+    situation with a raw idle socket and proves shutdown() still
+    returns."""
     monkeypatch.setattr(app_module._TimeoutWSGIRequestHandler, "timeout", 1)
 
     stub_app = Flask("teton-test-stub")
@@ -331,8 +331,7 @@ def test_ap_window_closes_the_servers_if_nobody_provisions_in_time():
 def test_ap_window_closes_the_actual_access_point_too_not_just_the_servers(monkeypatch):
     """Fix, not the original behavior: an earlier version only shut the
     HTTP/HTTPS servers down on timeout, leaving the real Wi-Fi hotspot
-    broadcasting and joinable with nothing listening behind it. See
-    docs/DEVELOPMENT_LOG.md."""
+    broadcasting and joinable with nothing listening behind it."""
     session = ProvisioningSession(interface="wlan0", simulate=True)
     main_server, _ = _make_test_server()
     captive_server, _ = _make_test_server()
@@ -430,8 +429,7 @@ def test_ap_window_tolerates_no_captive_server():
 # -- start_attempt()/Attempt: what lets button_listener.py's always-on
 # process start more than one provisioning attempt across its own
 # lifetime, one at a time, without the systemctl/SIGUSR1 round trip an
-# earlier version of this needed to reach a second process; see
-# docs/DEVELOPMENT_LOG.md.
+# earlier version of this needed to reach a second process.
 
 
 def _start_test_attempt(monkeypatch, **overrides):

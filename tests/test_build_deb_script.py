@@ -206,8 +206,7 @@ def test_postinst_enables_and_starts_the_service_under_real_systemd(extracted_po
     """This one unit is both the button watcher and the provisioning
     attempt, so postinst enables and starts it unconditionally, the
     same way an earlier version of this script enabled a separate
-    always-on watcher unit, folded into this one now (see
-    docs/DEVELOPMENT_LOG.md)."""
+    always-on watcher unit, folded into this one now."""
     env_file = tmp_path / "teton-provisioning.env"
     env_file.write_text("TETON_WIFI_INTERFACE=wlan0\n")
     bin_dir = tmp_path / "bin"

@@ -1389,3 +1389,106 @@ project's own DNS/HTTP handling, which the earlier protocol-level
 checks already confirmed correct regardless of what any given phone's
 OS does with it. This is exactly the scenario the manual fallback
 exists for, and it held up.
+
+## Dress rehearsal: full clean-room reboot, end-to-end confirmed, one new bug found
+
+With `master` merged and the documentation sweep done, the Ubuntu
+laptop was deliberately rebooted into a fresh live session (this
+machine runs a non-persistent live Ubuntu 26.04 LTS, so a reboot wipes
+the git clone, the installed package, the provisioned marker, and SSH
+host keys) to rehearse the exact sequence a real tester would follow
+from nothing: clone the repo, cache a git credential, build the `.deb`,
+install it, and watch the service through `journalctl` while holding
+the physical button. No step outside what `README.md` itself documents
+was used for the install and run, confirming the instructions there
+are sufficient on their own for someone who has never seen this repo.
+
+### Full flow confirmed end to end on real hardware
+
+A full run completed successfully: button held 3-6s, setup AP came up,
+QR code and fingerprint printed to the journal, a real phone scanned
+the QR code, confirmed the fingerprint matched, entered the real
+facility Wi-Fi name and password, and the device joined it and wrote
+its provisioned marker:
+
+```
+Dec 14 19:32:42 ubuntu python3[11995]: INFO teton.network_manager: Joining target network on interface=wlo1
+Dec 14 19:32:48 ubuntu python3[11995]: INFO teton.session: Connected to target network, ip=192.168.1.27
+Dec 14 19:32:48 ubuntu python3[11995]: INFO teton.session: Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
+Dec 14 19:32:48 ubuntu python3[11995]: INFO teton.app: Provisioning succeeded, exiting in 5s so the last status poll can land
+```
+
+The provisioned gate was then also confirmed on real hardware: holding
+the button again on an already-provisioned device does nothing but log
+it, exactly as `button_listener.py` is written to do, with no way to
+accidentally reopen the AP without a factory reset first:
+
+```
+Dec 14 19:33:08 ubuntu python3[11995]: INFO teton.button_listener: Button held 3-6s: open-AP action triggered
+Dec 14 19:33:08 ubuntu python3[11995]: INFO teton.button_listener: Device is already provisioned, ignoring open-AP press. Factory reset (6+s) first to reconfigure.
+```
+
+### A new bug: the AP window is not extended when a failed join is retried
+
+Separately, a deliberate wrong-password test (real SSID, wrong
+password, to reproduce the known `nmcli` timing race from an earlier
+entry) surfaced a second, previously undocumented issue. The relevant
+real-hardware log, timestamps unchanged:
+
+```
+Dec 14 19:17:59 ubuntu python3[11995]: ERROR teton.network_manager: nmcli failed: ... Secrets were required, but not provided
+Dec 14 19:18:08 ubuntu python3[11995]: ERROR teton.network_manager: Failed to join target network: ... Secrets were required, but not provided
+Dec 14 19:18:08 ubuntu python3[11995]: ERROR teton.session: Failed to join target ssid=Bunkeren
+Dec 14 19:18:08 ubuntu python3[11995]: INFO teton.session: Restarting setup AP Teton-Setup-... so the technician can retry
+Dec 14 19:18:08 ubuntu python3[11995]: INFO teton.network_manager: Starting temporary AP ssid=Teton-Setup-... on interface=wlo1
+Dec 14 19:18:08 ubuntu python3[11995]: (phone reconnects to the setup AP and reloads the pairing page, through 19:18:52)
+Dec 14 19:19:10 ubuntu python3[11995]: INFO teton.app: No successful join within 300s, closing the setup AP
+Dec 14 19:19:10 ubuntu python3[11995]: INFO teton.network_manager: Stopping temporary AP
+```
+
+The retry worked exactly as `docs/ARCHITECTURE.md` section 4 describes:
+the setup AP came back and the phone reconnected to it. But 62 seconds
+later, the AP was torn down anyway, mid-retry, with no warning to the
+technician. Root cause, confirmed by reading the code rather than
+guessing from the log:
+
+```mermaid
+sequenceDiagram
+    participant Btn as button_listener.py
+    participant App as app.py (Attempt, 300s window)
+    participant Sess as provisioning_session.py
+
+    Btn->>App: start_attempt() on button press, t=0
+    App->>App: window deadline = t+300s
+    Sess->>Sess: join fails at t=184s
+    Sess->>Sess: restart setup AP so technician can retry
+    Note over App: window deadline unchanged, still t=300s
+    App->>App: deadline reached at t=300s
+    App->>Sess: close_ap(), regardless of the retry in progress
+```
+
+`Attempt.extend_window()` is the only thing that pushes the 300s
+deadline out, and it is wired to exactly one case in
+`button_listener.py`'s Orchestrator: the button pressed again while the
+AP is already up. The failed-join retry path in
+`provisioning_session.py` restarts the actual NetworkManager hotspot
+and the captive DNS hijack, but has no reference to the `Attempt`
+object in `app.py` and never calls `extend_window()`. So a retry that
+happens late enough in the original window can still be cut off by
+that window's own unrelated expiry, as it was here.
+
+Not yet fixed. The practical workaround needs no code change: holding
+the button again starts a brand new `start_attempt()` with a fresh
+300s window from zero, which is what let testing continue immediately
+after this was found. A real fix would have the retry path in
+`provisioning_session.py` signal the window forward too, most likely
+by giving it a callback or a reference to `extend_window()` rather than
+duplicating the timer. See `CLAUDE.md`'s "Known gaps" for the current
+status of this item.
+
+A second attempt to deliberately reproduce this same interaction, by
+waiting near the 300s mark before submitting a wrong password, instead
+caught a plain idle timeout (the window expired with no join attempt
+at all in between), which is also correct behavior but is not a second
+confirmation of the bug above. The log quoted here remains the only
+real-hardware evidence of it.

@@ -79,15 +79,13 @@ scripts/node_configurator_sim.js
 tests/                pytest suite: crypto roundtrip, tamper detection,
                       and the full session state machine.
 docs/ARCHITECTURE.md  Design rationale, threat model, scaling notes.
+docs/DESIGN_DISCUSSION.md
+                      Further design discussion not asked for by the
+                      brief: screenless-device identity keys, production
+                      hardening, Wi-Fi password rotation, LED indication.
 docs/BUTTON_TESTING.md
                       How to build, install, and exercise the button
                       flow (3-6s open, 6+s factory reset) yourself.
-docs/DEVELOPMENT_LOG.md
-                      Chronological log of real bugs found building and
-                      testing this, mostly on real hardware: how each
-                      was diagnosed and what was actually fixed versus
-                      mitigated. Evidence of the development process,
-                      not required reading to use the project.
 docs/CONFIGURATION_GUIDE.md
                       Step-by-step technician guide with real-hardware
                       screenshots. Also served live by the device
@@ -137,6 +135,18 @@ same one a technician would scan with their phone.
 
 ### Hardware requirements
 
+- **A screen or console to display the QR code and fingerprint.** This
+  repo assumes the Teton Device can show live text at the moment of
+  provisioning, a screen, or a connected serial/HDMI console (the real
+  test hardware, a laptop, satisfies this with its own display). A
+  screenless, label-only device is a different hardware profile this
+  repo does not implement: the fingerprint is generated fresh every
+  session specifically so a compromised one buys nothing next time,
+  which also means it cannot be printed on a fixed factory label the
+  way a serial number can. See `docs/DESIGN_DISCUSSION.md` item 1 for
+  the separate, fixed identity key a screenless device would need
+  instead, and item 6 for what a status LED would need to signal in
+  place of readable text.
 - A machine running Ubuntu (22.04 or newer), with `NetworkManager`
   installed and active (it is, by default, on a standard Ubuntu
   install).
@@ -161,6 +171,24 @@ same one a technician would scan with their phone.
   actually exercise the "device connects to a real network" requirement.
 - Root privileges (`nmcli` needs them for most operations here, and so
   does binding port 80 for the captive-portal listener below).
+- No restrictive host firewall blocking ports 80 and 8443. Ubuntu
+  Desktop ships `ufw` disabled by default, so this is usually a
+  non-issue, but a machine with it enabled by IT policy (a
+  company-managed laptop, for instance) will silently drop the
+  configurator's connections to both the captive portal and the
+  HTTPS setup page, with no error on the device side to point at why.
+  Check before relying on this for a demo:
+
+  ```bash
+  sudo ufw status
+  ```
+
+  If it shows `Status: active`, open both ports:
+
+  ```bash
+  sudo ufw allow 80/tcp
+  sudo ufw allow 8443/tcp
+  ```
 
 ### Setup
 
@@ -215,7 +243,7 @@ is. A printed label is **not** a substitute for the fingerprint today:
 it is generated fresh every session, so it cannot be fixed on a label
 the way a device's serial number can. Making a label-only,
 console-free device work would need a design change, not just a
-workflow change; see `docs/ARCHITECTURE.md` section 6, item 6 for what
+workflow change; see `docs/DESIGN_DISCUSSION.md` item 1 for what
 that would actually take.
 
 ### Installing as a systemd service (the real-hardware path)
@@ -472,8 +500,7 @@ configurator, joining a real home Wi-Fi network.
 
 `evidence/real-hardware-join-20261213-1057.log` is the device's own
 terminal output from that run, from before the PIN was removed (see
-"How it works, in short" above and `docs/DEVELOPMENT_LOG.md` for that
-change). The relevant lines:
+"How it works, in short" above for that change). The relevant lines:
 
 ```
 ...PIN accepted, decrypting submitted credentials
@@ -490,11 +517,12 @@ display and the physical-presence gate replacing the PIN above.
 
 That same log also shows a real nmcli timing failure on the first
 attempt (`Secrets were required, but not provided`, see
-`docs/ARCHITECTURE.md` and `docs/DEVELOPMENT_LOG.md`), and the device's own designed
-fallback recovering from it: the setup AP restarted automatically, the
-technician rejoined and resubmitted, and the second attempt succeeded.
-Left in rather than trimmed out, since it is a real example of the
-failure path working as designed, not just the happy path.
+`docs/ARCHITECTURE.md` and `CLAUDE.md`'s "Known gaps"), and the
+device's own designed fallback recovering from it: the setup AP
+restarted automatically, the technician rejoined and resubmitted, and
+the second attempt succeeded. Left in rather than trimmed out, since
+it is a real example of the failure path working as designed, not
+just the happy path.
 
 `evidence/real-hardware-deb-systemd-join-20261214-0817.log` is the same
 kind of real run, this time through the `.deb`/`systemd` path end to
@@ -511,6 +539,16 @@ service exited with `systemd[1]: teton-provisioning.service: Deactivated
 successfully.` and `status=0/SUCCESS`. See `docs/ARCHITECTURE.md`
 section 4 for why the two failure causes look identical from `nmcli`'s
 own CLI output and why that is fine for how `FAILED` is handled.
+
+Separately, a full dress rehearsal was run from a completely clean
+Ubuntu boot (this laptop's live session keeps nothing across a reboot):
+a fresh `git clone`, `./scripts/build_deb.sh`, `sudo apt install`, and
+the button flow, following only what this file documents, with nothing
+assumed from an earlier session. It completed end to end, fingerprint
+confirmed on the phone, facility network joined, provisioned marker
+written. That same session is also where the AP-window gap in
+`CLAUDE.md`'s "Known gaps" was found; see `docs/ARCHITECTURE.md`
+section 4 for the root cause.
 
 The simulated-demo runs (`evidence/demo-run-*.log`) exercise the same
 protocol end to end, encryption included, with no real Wi-Fi hardware
@@ -542,6 +580,11 @@ rest of the suite.
 - **AP does not appear on the configurator's device**: confirm your
   adapter supports AP mode (`iw list`, see above); some drivers silently
   fail `nmcli device wifi hotspot` if it doesn't.
+- **Phone joins the AP but the setup page never loads, nothing in the
+  journal either**: check `sudo ufw status` on the Teton Device. An
+  active host firewall drops the inbound connection before it ever
+  reaches this project's code, so there is nothing here to log. See
+  "Hardware requirements" above.
 - **Browser shows a certificate warning**: expected, the certificate is
   self-signed and freshly generated per device (see
   `docs/ARCHITECTURE.md` section 3 for why trust comes from the
@@ -556,6 +599,13 @@ rest of the suite.
   device's own terminal/log output (`journalctl -u
   teton-provisioning.service -f`) has the specific `nmcli` failure
   reason if you need to narrow it down.
+- **Setup AP disappears while retrying a failed join**: a known,
+  documented gap, not a new bug. The setup AP has an overall 5-minute
+  window from the original button press, and a failed join's retry
+  restarts the AP but does not extend that window, so a retry late in
+  the 5 minutes can still be cut off by it. See `CLAUDE.md`'s "Known
+  gaps" and `docs/ARCHITECTURE.md` section 4. Hold the button again
+  for a fresh 5-minute window.
 - **QR code joins Wi-Fi but no pop-up appears**: this is expected on some
   phones/OS versions, not a bug to chase; the captive-portal pop-up is
   best effort by design (see `docs/ARCHITECTURE.md`). Open a browser and

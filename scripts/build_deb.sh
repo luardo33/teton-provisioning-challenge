@@ -80,8 +80,7 @@ find "$PKGROOT$INSTALL_PATH" -name "*.pyc" -delete 2>/dev/null || true
 # This one unit is now both the button watcher and the thing that
 # starts a provisioning attempt in-process once the button is held
 # (see that unit's own comments); an earlier version of this design
-# packaged those as two separate units, folded into this one, see
-# docs/DEVELOPMENT_LOG.md.
+# packaged those as two separate units, folded into this one.
 cp systemd/teton-provisioning.service "$PKGROOT/lib/systemd/system/"
 
 # This becomes /etc/teton-provisioning.env on the target, the one file
@@ -171,7 +170,7 @@ fi
 # systemd/teton-provisioning.service's own comments; an earlier
 # version of this design enabled a separate button-watcher unit here
 # instead and left this one to be started on demand, folded into this
-# one unconditional enable, see docs/DEVELOPMENT_LOG.md). It has no
+# one unconditional enable). It has no
 # "only run while unprovisioned" gate of its own and does not depend
 # on TETON_WIFI_INTERFACE being right to start (that only matters once
 # the button is actually pressed), so there is nothing ambiguous to

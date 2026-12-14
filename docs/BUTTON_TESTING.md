@@ -1,13 +1,12 @@
-# Testing the F12 button flow (feature/button-instead-of-pin)
+# Testing the F12 button flow
 
-This branch is not part of the submission on `master`. `master` ships
-the PIN-based flow described in `README.md`. This file only covers
-building, installing, and exercising the button-driven alternative on
-real hardware, for whoever is validating that branch.
-
-If you are reviewing the submission itself, read `README.md` instead.
-This file assumes you already know the project from there and only
-adds what is specific to the button.
+This is now the flow `master` ships, replacing the earlier PIN-based
+flow. This file covers building, installing, and exercising it on
+real hardware in detail;
+`README.md` covers the same ground at a higher level and links here
+for the full F12-duration table and troubleshooting. If you already
+know the project from `README.md`, this file only adds what is
+specific to the button.
 
 ## 1. Build and install
 
@@ -61,7 +60,7 @@ below. Everything that matters is logged through it.
 
 The button is F12. On most laptops this sends `KEY_F12` only when
 Fn-lock is engaged; otherwise plain F12 sends a media key
-(`KEY_PAGEDOWN` on at least one real test laptop used on this branch).
+(`KEY_PAGEDOWN` on at least one real laptop this was tested on).
 If holding F12 produces nothing at all in the journal, check your
 Fn-lock state first before assuming the software is broken.
 
@@ -81,7 +80,7 @@ found correctly (section 4):
 Setup AP was not up, starting a new provisioning attempt
 ```
 followed by the normal pairing banner (SSID, AP password, fingerprint).
-No PIN: this branch's `/api/provision` no longer requires one, since
+No PIN: `/api/provision` no longer requires one, since
 the button's own 3-6s hold already proves the same physical-presence
 fact a PIN would (see `docs/ARCHITECTURE.md` section 8).
 
@@ -182,13 +181,12 @@ override at all before re-adding it; auto-detection may now be enough.
 
 ## 5. Known caveats
 
-- No GPIO button has been tested on this branch yet; only the keyboard
-  F12 key has been exercised on real hardware. See
-  `docs/ARCHITECTURE.md` section 5 for what else is simulated vs. what
-  has been confirmed live.
-- The live Ubuntu test laptop used for this branch's validation runs
-  as a non-persistent live session: a reboot wipes the git clone and
-  any installed package. Re-clone and rebuild after any reboot.
+- No GPIO button has been tested yet; only the keyboard F12 key has
+  been exercised on real hardware. See `docs/ARCHITECTURE.md` section
+  5 for what else is simulated vs. what has been confirmed live.
+- The live Ubuntu test laptop used for this validation runs as a
+  non-persistent live session: a reboot wipes the git clone and any
+  installed package. Re-clone and rebuild after any reboot.
 - Factory reset does not require anything beyond physical access to
   the device (holding the button for 6+s). See
   `docs/ARCHITECTURE.md` section 3 for why this is intentional rather

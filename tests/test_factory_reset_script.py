@@ -82,7 +82,7 @@ def test_refuses_to_run_without_root_before_anything_destructive():
 
 def test_logs_the_reset_to_the_system_journal():
     """A reset run by hand, or later by a button/remote-trigger watcher
-    (see docs/ARCHITECTURE.md section 6, item 8), is otherwise invisible
+    (see docs/DESIGN_DISCUSSION.md item 3), is otherwise invisible
     once its terminal closes. This must record the event with `logger`
     so `journalctl -t teton-factory-reset` can answer "was this device
     ever factory reset, and when", both at the start (so a reset that

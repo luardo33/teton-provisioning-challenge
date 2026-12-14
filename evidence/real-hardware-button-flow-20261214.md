@@ -11,9 +11,8 @@ was tested and confirmed, not a transcript.
 
 Covers three fixes landed and confirmed today: the provisioned-device
 re-provisioning gate, the button input-device auto-detection fix, and
-the AP-window `close_ap()` fix. See `docs/DEVELOPMENT_LOG.md` for the
-full write-up of each, and `docs/BUTTON_TESTING.md` for how to
-reproduce any of this.
+the AP-window `close_ap()` fix. See `docs/BUTTON_TESTING.md` for how
+to reproduce any of this.
 
 ## 1. End-to-end provisioning to a real network (`Bunkeren`)
 

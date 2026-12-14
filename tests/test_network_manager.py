@@ -115,7 +115,7 @@ def test_connect_to_network_loads_the_written_profile_file_directly(tmp_path, mo
     up one new or changed keyfile, and was the other half (with
     psk-flags=0) of the attempted fix for nmcli occasionally reporting
     this connection's secret as missing right after a delete+rewrite.
-    See TARGET_SECRET_MISSING_MARKER and docs/DEVELOPMENT_LOG.md."""
+    See TARGET_SECRET_MISSING_MARKER."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
@@ -150,7 +150,7 @@ def test_connect_to_network_simulate_mode_never_shells_out(tmp_path, monkeypatch
 
 
 # -- _wait_for_secret_loaded: the fix for the real-hardware "secrets were
-# required, but not provided" failure (see docs/DEVELOPMENT_LOG.md) --
+# required, but not provided" failure --
 
 
 def test_wait_for_secret_loaded_returns_true_once_nmcli_reports_it():
@@ -184,7 +184,7 @@ def test_wait_for_secret_loaded_gives_up_after_the_timeout():
 
 
 # -- connect_to_network: retrying the real "secrets were required, but not
-# provided" failure seen once on real hardware (see docs/DEVELOPMENT_LOG.md) --
+# provided" failure seen once on real hardware --
 
 
 def test_connect_to_network_retries_once_when_nmcli_reports_the_secret_missing(tmp_path, monkeypatch):
@@ -356,6 +356,7 @@ def test_write_target_connection_profile_contains_ssid_interface_and_password(tm
     assert "ssid=Bunkeren" in contents
     assert "psk=hunter2" in contents
     assert "psk-flags=0" in contents
+    assert "autoconnect=true" in contents
 
 
 def test_write_target_connection_profile_never_touches_disk_in_simulate_mode(tmp_path, monkeypatch):
@@ -972,8 +973,8 @@ def test_clear_stale_dhcp_lease_removes_the_file_directly(tmp_path, monkeypatch)
     """start() calls this directly now, before the AP even exists, not
     just remove_single_client_limit() after a join: a process killed
     before ever reaching that teardown (kill -9 on a stuck process is
-    the real case, see docs/DEVELOPMENT_LOG.md) must not leave the next
-    fresh AP's only DHCP slot blocked by a lease from the dead session."""
+    the real case) must not leave the next fresh AP's only DHCP slot
+    blocked by a lease from the dead session."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
@@ -1005,8 +1006,7 @@ def test_remove_single_client_limit_clears_the_stale_dnsmasq_lease_file(tmp_path
     for the interface survives that untouched. Combined with
     dhcp-lease-max=1, one unexpired lease from an earlier AP session is
     enough to make dnsmasq refuse every DHCP request on a later one, so
-    a phone associates at the Wi-Fi layer but never gets an IP. See
-    docs/DEVELOPMENT_LOG.md for the real lease-file contents this was diagnosed from."""
+    a phone associates at the Wi-Fi layer but never gets an IP."""
     import network_manager
 
     monkeypatch.setattr(network_manager, "DNSMASQ_HIJACK_DIR", str(tmp_path))
