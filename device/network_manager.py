@@ -56,6 +56,27 @@ TARGET_SECRET_MISSING_MARKER = "Secrets were required, but not provided"
 # not a confirmed root-cause fix.
 TARGET_RETRY_BACKOFF_S = 5.0
 
+# Every nmcli call below went through subprocess.run with no timeout at
+# all until a real-hardware session where the device got stuck in
+# State.CONNECTING indefinitely (systemd showed the unit still
+# active/running minutes after a technician submitted credentials, with
+# no "Connected to target network" or "Failed to join" ever logged).
+# connect_to_network()'s own timeout_s/scan_timeout_s only bound the
+# polling loops around nmcli, never the "connection up" call itself: if
+# that single subprocess call hangs, which real-world nmcli is known to
+# do against a slow or unresponsive AP, nothing here would ever notice,
+# the background thread in provisioning_session.py would never return,
+# and the technician would be stuck with no error and no way to retry
+# short of killing the process by hand. This was not confirmed with a
+# py-spy dump the way the earlier shutdown hang was (see
+# docs/DEVELOPMENT_LOG.md), so treat this as the best explanation found,
+# not a certainty, the same honesty TARGET_RETRY_BACKOFF_S above already
+# applies to a different nmcli flakiness finding. Chosen generously: any
+# single nmcli call legitimately finishing in under half a minute is a
+# reasonable floor, well above connect_to_network's own 25s
+# default for the whole join, including this call.
+NMCLI_CALL_TIMEOUT_S = 30.0
+
 # NetworkManager's "shared" hotspot mode (used by `nmcli device wifi
 # hotspot`, see start_access_point) runs its own dnsmasq instance for
 # the AP, and that instance reads every *.conf file in this directory
@@ -156,7 +177,12 @@ class NetworkManager:
 
     # -- low level -----------------------------------------------------
 
-    def _run(self, args: list[str], best_effort: bool = False) -> subprocess.CompletedProcess:
+    def _run(
+        self,
+        args: list[str],
+        best_effort: bool = False,
+        timeout_s: float = NMCLI_CALL_TIMEOUT_S,
+    ) -> subprocess.CompletedProcess:
         """best_effort=True marks a call whose own caller never treats a
         non-zero exit as a real failure, such as an idempotent "delete
         this profile if it exists" cleanup, where nmcli's "unknown
@@ -167,17 +193,37 @@ class NetworkManager:
         a problem. Such a call is still logged, just at DEBUG, so the
         detail is there for anyone actually debugging nmcli behavior,
         without reading as something broken on every normal run.
+
+        timeout_s bounds the nmcli process itself, not just whatever
+        polling loop a caller builds on top of this (see
+        NMCLI_CALL_TIMEOUT_S's own comment for the real-hardware hang
+        that had no such bound anywhere). A timeout is reported back as
+        an ordinary failed CompletedProcess, the same shape every
+        existing caller already handles via returncode/stderr, rather
+        than a raised exception a caller would otherwise have to add
+        handling for individually.
         """
         logger.debug("nmcli %s", " ".join(_redact_for_log(args)))
         if self.simulate:
             logger.info("[SIMULATE] would run: nmcli %s", " ".join(_redact_for_log(args)))
             return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-        result = subprocess.run(
-            ["nmcli", *args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["nmcli", *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired:
+            logger.error(
+                "nmcli %s timed out after %.0fs with no response",
+                " ".join(_redact_for_log(args)),
+                timeout_s,
+            )
+            return subprocess.CompletedProcess(
+                args, returncode=1, stdout="", stderr=f"nmcli call timed out after {timeout_s:.0f}s"
+            )
         if result.returncode != 0:
             if best_effort:
                 logger.debug(
@@ -317,18 +363,52 @@ class NetworkManager:
         except OSError as exc:
             logger.warning("Could not write single-client DHCP limit: %s", exc)
 
+    def clear_stale_dhcp_lease(self, interface: str) -> None:
+        """Deletes NM_DNSMASQ_LEASE_DIR's per-interface lease file, if any.
+
+        Split out of remove_single_client_limit() (which still calls this)
+        after a real-hardware session where that was not enough: it was
+        only ever called right after a join attempt, as teardown before
+        connecting to the target network. A process that never reaches
+        that point, a `kill -9` of a stuck process being the concrete
+        case seen (see docs/DEVELOPMENT_LOG.md), leaves this exact file
+        behind. The next fresh start() then calls limit_ap_to_single_client
+        (dhcp-lease-max=1) against a dnsmasq instance whose lease file
+        already has an entry in it from the dead session, so the very
+        first real DHCP request on the new AP is refused, and the
+        technician's phone associates at the Wi-Fi layer but never gets
+        an IP: confirmed directly on real hardware by inspecting the
+        lease file and finding exactly one stale entry.
+
+        Called from two places now: here (after a join, the original
+        case) and from start(), before the AP comes up at all, so a
+        fresh session is never at the mercy of how the previous one
+        ended."""
+        if self.simulate:
+            return
+        try:
+            lease_path = os.path.join(NM_DNSMASQ_LEASE_DIR, f"dnsmasq-{interface}.leases")
+            if os.path.exists(lease_path):
+                os.remove(lease_path)
+                logger.info("Cleared stale DHCP lease database for %s", interface)
+        except OSError as exc:
+            logger.warning("Could not clear stale DHCP lease database for %s: %s", interface, exc)
+
     def remove_single_client_limit(self, interface: str) -> None:
         """Mirrors disable_captive_dns(): only ever called right after
         stop_access_point() has already torn down the AP connection and
         its dnsmasq along with it, so there is nothing left to restart,
         just stale files to clean up before the next AP start.
 
-        Also clears the interface's dnsmasq lease database, not just the
-        dhcp-lease-max conf snippet: see NM_DNSMASQ_LEASE_DIR's own
-        comment for the real-hardware finding that made this necessary.
-        Without this, dhcp-lease-max=1 can end up enforced against a
-        lease from a previous session rather than the current one,
-        silently refusing the current technician's phone an IP."""
+        Also clears the interface's dnsmasq lease database via
+        clear_stale_dhcp_lease(), not just the dhcp-lease-max conf
+        snippet: see NM_DNSMASQ_LEASE_DIR's own comment for the
+        real-hardware finding that made this necessary. Without this,
+        dhcp-lease-max=1 can end up enforced against a lease from a
+        previous session rather than the current one, silently refusing
+        the current technician's phone an IP. This alone was not enough
+        on its own, see clear_stale_dhcp_lease()'s docstring for why
+        start() now also calls it directly, before the AP even exists."""
         if self.simulate:
             return
         try:
@@ -337,13 +417,7 @@ class NetworkManager:
                 os.remove(path)
         except OSError as exc:
             logger.warning("Could not remove single-client DHCP limit file: %s", exc)
-        try:
-            lease_path = os.path.join(NM_DNSMASQ_LEASE_DIR, f"dnsmasq-{interface}.leases")
-            if os.path.exists(lease_path):
-                os.remove(lease_path)
-                logger.info("Cleared stale DHCP lease database for %s", interface)
-        except OSError as exc:
-            logger.warning("Could not clear stale DHCP lease database for %s: %s", interface, exc)
+        self.clear_stale_dhcp_lease(interface)
 
     def enable_captive_dns(self, ap_ip: str) -> None:
         """Ensures the hijack file matches the AP's real ap_ip, which is

@@ -153,6 +153,14 @@ class ProvisioningSession:
         # may hold a lease on this AP at a time (see
         # NetworkManager.limit_ap_to_single_client).
         self._nm.limit_ap_to_single_client()
+        # A previous run on this same interface may never have reached
+        # _connect_in_background's own cleanup (a `kill -9` of a stuck
+        # process being the real-hardware case this was found from), in
+        # which case a lease from that dead session is still on disk and
+        # would otherwise consume this fresh AP's only allowed slot
+        # before the current technician's phone ever gets a chance. See
+        # NetworkManager.clear_stale_dhcp_lease.
+        self._nm.clear_stale_dhcp_lease(self.interface)
         self._nm.start_access_point(
             ApConfig(interface=self.interface, ssid=ap_ssid, passphrase=self._ap_password)
         )
@@ -331,6 +339,12 @@ class ProvisioningSession:
             logger.info("Restarting setup AP %s so the technician can retry", self._ap_ssid)
             self._nm.prestage_captive_dns()
             self._nm.limit_ap_to_single_client()
+            # Normally already a no-op here: remove_single_client_limit()
+            # a few lines above already cleared this. Kept for the same
+            # reason start() now calls it too, symmetry with every other
+            # path that brings this AP up, not because a failed join is
+            # known to leave a new lease behind.
+            self._nm.clear_stale_dhcp_lease(self.interface)
             self._nm.start_access_point(
                 ApConfig(interface=self.interface, ssid=self._ap_ssid, passphrase=self._ap_password)
             )

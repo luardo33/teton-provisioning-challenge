@@ -327,6 +327,25 @@ def test_start_limits_the_ap_to_a_single_client(monkeypatch):
     assert calls == ["limit"]
 
 
+def test_start_clears_a_stale_dhcp_lease_before_the_ap_comes_up(monkeypatch):
+    """Real-hardware finding: remove_single_client_limit() only ever ran
+    after a join attempt, as teardown. A process killed before reaching
+    that point (a `kill -9` of a stuck process being the actual case,
+    see docs/DEVELOPMENT_LOG.md) left a lease file behind that then
+    blocked the very next fresh AP's only allowed DHCP slot. start() now
+    clears it directly, before start_access_point(), the same timing
+    constraint as prestage_captive_dns and limit_ap_to_single_client."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    calls = []
+    monkeypatch.setattr(
+        session._nm, "clear_stale_dhcp_lease", lambda interface: calls.append(interface)
+    )
+
+    session.start()
+
+    assert calls == ["wlan0"]
+
+
 def test_failed_join_reapplies_the_single_client_limit_around_the_retry(monkeypatch):
     """The retry restarts the AP with a fresh nmcli connection, and the
     hijack file we understood for the DNS fix applies here too: the

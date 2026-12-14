@@ -1,6 +1,9 @@
 import os
+import subprocess
 import sys
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "device"))
 
@@ -419,6 +422,69 @@ def test_run_still_logs_non_best_effort_failures_at_error(caplog):
     assert any(r.levelname == "ERROR" for r in caplog.records)
 
 
+# -- _run must bound every nmcli call, not just the polling loops built --
+#
+# Caught on real hardware: connect_to_network()'s own timeout_s and
+# scan_timeout_s only ever bounded the polling loops around nmcli, never
+# the "connection up" subprocess call itself. subprocess.run had no
+# timeout at all, so a single hung nmcli call (real-world nmcli is known
+# to do this against a slow or unresponsive AP) left the whole join stuck
+# forever with no error, no retry, and no way to recover short of killing
+# the process. See NMCLI_CALL_TIMEOUT_S's own comment in network_manager.py.
+
+
+def test_run_treats_a_timed_out_nmcli_call_as_an_ordinary_failure(caplog):
+    """A hang must come back as a normal failed CompletedProcess (non-zero
+    returncode, a stderr message), the same shape every existing caller
+    already branches on, not a raised exception every caller would need
+    its own handling for."""
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(cmd=["nmcli", "connection", "up"], timeout=30.0),
+    ):
+        with caplog.at_level("ERROR", logger="teton.network_manager"):
+            result = nm._run(["connection", "up", "teton-target-network"])
+
+    assert result.returncode != 0
+    assert "timed out" in result.stderr
+    assert "timed out" in caplog.text
+
+
+def test_run_passes_a_timeout_to_the_real_subprocess_call():
+    """The bound has to actually reach subprocess.run: a timeout_s
+    parameter that nothing ever passes through would be no bound at all."""
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.subprocess.run", return_value=_completed()) as run_mock:
+        nm._run(["connection", "show"])
+
+    assert run_mock.call_args.kwargs.get("timeout") == pytest.approx(30.0)
+
+
+def test_run_honors_a_caller_supplied_timeout():
+    nm = NetworkManager(simulate=False)
+    with patch("network_manager.subprocess.run", return_value=_completed()) as run_mock:
+        nm._run(["connection", "show"], timeout_s=5.0)
+
+    assert run_mock.call_args.kwargs.get("timeout") == pytest.approx(5.0)
+
+
+def test_run_best_effort_timeout_is_still_logged_as_a_real_error(caplog):
+    """A timeout on a best-effort cleanup call (e.g. deleting a profile
+    that may not exist) is still a real, unexpected failure worth an
+    ERROR, unlike an ordinary "unknown connection" result: nmcli hanging
+    is never an expected outcome of "there was nothing to clean up"."""
+    nm = NetworkManager(simulate=False)
+    with patch(
+        "network_manager.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(cmd=["nmcli", "connection", "delete", "x"], timeout=30.0),
+    ):
+        with caplog.at_level("DEBUG", logger="teton.network_manager"):
+            nm._run(["connection", "delete", "x"], best_effort=True)
+
+    assert any(r.levelname == "ERROR" for r in caplog.records)
+
+
 def test_start_access_point_does_not_log_an_error_on_the_first_ever_run(caplog):
     """End-to-end version of the above: a fresh device with no stale
     teton-provisioning-ap profile to delete must start its AP without
@@ -822,6 +888,37 @@ def test_single_client_limit_is_simulated_and_never_touches_disk_in_simulate_mod
     nm.limit_ap_to_single_client()
     nm.remove_single_client_limit("wlo1")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_clear_stale_dhcp_lease_removes_the_file_directly(tmp_path, monkeypatch):
+    """start() calls this directly now, before the AP even exists, not
+    just remove_single_client_limit() after a join: a process killed
+    before ever reaching that teardown (kill -9 on a stuck process is
+    the real case, see docs/DEVELOPMENT_LOG.md) must not leave the next
+    fresh AP's only DHCP slot blocked by a lease from the dead session."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
+    lease_file = tmp_path / "dnsmasq-wlo1.leases"
+    lease_file.write_text("1797168908 46:f2:5b:81:8d:4c 10.42.0.130 * 01:46:f2:5b:81:8d:4c\n")
+
+    nm = NetworkManager(simulate=False)
+    nm.clear_stale_dhcp_lease("wlo1")
+
+    assert not lease_file.exists()
+
+
+def test_clear_stale_dhcp_lease_is_a_no_op_in_simulate_mode(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_DNSMASQ_LEASE_DIR", str(tmp_path))
+    lease_file = tmp_path / "dnsmasq-wlo1.leases"
+    lease_file.write_text("stale\n")
+
+    nm = NetworkManager(simulate=True)
+    nm.clear_stale_dhcp_lease("wlo1")  # must not touch anything in simulate mode
+
+    assert lease_file.exists()
 
 
 def test_remove_single_client_limit_clears_the_stale_dnsmasq_lease_file(tmp_path, monkeypatch):

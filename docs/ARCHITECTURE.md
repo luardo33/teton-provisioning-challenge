@@ -601,7 +601,14 @@ Changes that would be needed:
    of whether it can associate to the radio itself.
    `remove_single_client_limit()` cleans the file up at the same point
    `disable_captive_dns()` already does, once the AP is torn down for
-   good. Both are implemented and covered by
+   good, and `clear_stale_dhcp_lease()` (the part of it that clears
+   NetworkManager's own persisted lease database, not just this
+   conf-dir snippet) is also called directly from `start()`, before a
+   fresh AP comes up, not only after a join. That second call site was
+   added after a real-hardware session where a process was killed
+   before it ever reached the first one, leaving a lease from the dead
+   session blocking the next AP's only slot; see
+   `docs/DEVELOPMENT_LOG.md`. Both are implemented and covered by
    `tests/test_network_manager.py` and `tests/test_session.py`. This
    closes the button's targeting ambiguity, and narrows the earlier race
    condition to a single remaining case: an attacker's phone connecting
@@ -618,7 +625,10 @@ Changes that would be needed:
    single lease first and lock the real technician out. That is a
    denial-of-service risk, not a credential-theft risk, and is
    considered acceptable given how short and physically supervised this
-   window is.
+   window is. A stale lease surviving an abnormal process exit is the
+   same symptom (the next real technician gets no IP) without an
+   attacker involved at all, which is why the fix above treats it as an
+   ordinary robustness gap rather than only a security one.
 
    *Scanning the QR code does not substitute for the PIN or button
    either, even with the single-client fix in place.* It is not that

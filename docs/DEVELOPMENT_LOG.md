@@ -464,3 +464,152 @@ which is all `serve_forever()` needs to cycle back and notice
 server, the same situation, and fails (confirmed by temporarily running
 it against a server with no timeout handler) if shutdown ever hangs
 again.
+
+## A stale DHCP lease from a killed process blocked the next fresh AP
+
+With the shutdown fix above live, the very next real join attempt could
+not even reach the device: the phone associated with the setup AP at
+the Wi-Fi layer but never got an IP, so nothing could reach either the
+port 80 captive portal or the port 8443 setup page.
+`cat /var/lib/NetworkManager/dnsmasq-wlo1.leases` on the real hardware
+showed exactly one entry, for an iOS private (randomized) MAC address,
+left over from the AP session two restarts earlier: the one whose
+process had to be killed with `kill -9` to recover from the shutdown
+hang this same night, before that process ever reached
+`_connect_in_background`'s own cleanup
+(`remove_single_client_limit()`, called only after a join attempt, as
+teardown before connecting to the target network).
+
+The AP is deliberately capped to one DHCP lease at a time
+(`dhcp-lease-max=1`, see `docs/ARCHITECTURE.md` section 6 item 2 on
+why), and NetworkManager's shared-mode dnsmasq persists its lease
+database per interface independently of which AP connection is
+currently using it (`stop_access_point()` deletes the connection, the
+lease file survives). So a lease from a session that never cleaned up
+after itself is still "active" as far as the next session's dnsmasq is
+concerned, and with the cap at one, that is enough to refuse every
+subsequent DHCP request, including a device that was never connected
+before.
+
+Fixed by splitting the lease-file deletion out of
+`remove_single_client_limit()` into its own
+`NetworkManager.clear_stale_dhcp_lease(interface)`, still called from
+there, and also called directly from `provisioning_session.start()`,
+before `start_access_point()` brings the AP up at all, the same timing
+constraint `prestage_captive_dns()` and `limit_ap_to_single_client()`
+already follow. A fresh session no longer depends on how the previous
+one ended. Also added to the failed-join AP-restart path for symmetry,
+though that one was very likely already a no-op (the lease clear a few
+lines earlier in the same method already covers it). Covered by
+`test_clear_stale_dhcp_lease_removes_the_file_directly`,
+`test_clear_stale_dhcp_lease_is_a_no_op_in_simulate_mode`, and
+`test_start_clears_a_stale_dhcp_lease_before_the_ap_comes_up`.
+
+## nmcli calls had no timeout of their own, only the polling loops around them did
+
+While investigating a separate real-hardware report the same night (a
+technician submitted credentials, the UI stayed on "Connecting..." and
+`systemctl status` showed the unit still `active (running)` with no
+`Connected to target network` or `Failed to join` ever logged), a real
+gap was found by reading the code, not by catching it with `py-spy` the
+way the exit-hang bug was: `NetworkManager._run()`, the one function
+every single nmcli call in this file goes through, called
+`subprocess.run()` with no `timeout=` at all.
+`connect_to_network()`'s own `timeout_s` and `scan_timeout_s`
+parameters only ever bound its own polling loops (`_wait_for_active`,
+`_wait_for_ssid`); the "connection up" subprocess call in between them
+had no bound of its own. A single hung nmcli invocation, which
+real-world nmcli is known to do against a slow or unresponsive AP,
+would block that call forever, and with it the whole background thread
+`_connect_in_background` runs on, since nothing downstream of a hung
+subprocess call can ever run: not the success path, not the failure
+path, not even the AP-restart-for-a-retry path. This matches the
+symptom seen, but is not confirmed as the actual cause of that specific
+session, since no stack trace was taken before the process was dealt
+with; treat it as the best explanation found, the same honesty already
+applied to the other nmcli timing findings in this file
+(`TARGET_SECRET_MISSING_MARKER`, `TARGET_RETRY_BACKOFF_S`).
+
+Fixed by adding a `timeout_s` parameter to `_run()` (default
+`NMCLI_CALL_TIMEOUT_S = 30.0`, overridable per call), passed through to
+`subprocess.run(..., timeout=timeout_s)`, with `subprocess.TimeoutExpired`
+caught and turned into an ordinary failed `CompletedProcess` (non-zero
+return code, a stderr message) so every existing caller's
+`result.returncode != 0` check keeps working without needing its own
+exception handling. Covered by
+`test_run_treats_a_timed_out_nmcli_call_as_an_ordinary_failure`,
+`test_run_passes_a_timeout_to_the_real_subprocess_call`,
+`test_run_honors_a_caller_supplied_timeout`, and
+`test_run_best_effort_timeout_is_still_logged_as_a_real_error` in
+`tests/test_network_manager.py`.
+
+## Investigated and ruled out: the new request-handler timeout cutting off a slow /api/provision response
+
+Also investigated that same night, prompted by the same "stuck on
+Connecting..." report: whether `_TimeoutWSGIRequestHandler` (added
+above, for the exit-after-success hang) could itself cut off a slow
+response on the main HTTPS server, since it is now passed to both
+`make_server()` calls in `device/app.py`, not only the captive
+portal's.
+
+Traced the actual call chain rather than assumed it: `app.py`'s
+`api_provision()` view calls `session.receive_credentials(...)`
+directly and returns its result. `receive_credentials()`
+(`device/provisioning_session.py`) decrypts and validates the
+submitted credentials in memory, then starts `_connect_in_background`
+in a daemon thread and returns `{"status": "connecting"}` immediately,
+by design, documented in its own docstring: "The actual AP teardown and
+target-network join now happen in a background thread... the
+configurator is expected to learn the outcome from GET /api/status
+instead." The slow, real network operations never run on the
+request-handling thread at all, so there is no path by which a slow
+join could keep an HTTP response pending long enough to meet a 10
+second socket timeout.
+
+Confirmed empirically, not just by reading the code: a real
+`make_server(..., request_handler=_TimeoutWSGIRequestHandler)` serving
+a view that does 12 seconds of plain `time.sleep()` (work with no
+socket I/O of its own, standing in for the kind of slow, blocking work
+a view could in principle do) still returned its real response after
+the full 12 seconds, unaffected by the 10 second handler timeout.
+`socket.settimeout()` only bounds blocking socket operations
+(recv/send/accept) on that connection; it has no effect on wall-clock
+time spent inside application code between them. Kept as a permanent
+regression test, `test_timeout_request_handler_does_not_cut_off_a_slow_but_active_response`
+in `tests/test_app.py`, protecting this property for any future
+endpoint, not just today's.
+
+No code change made for this one: there was nothing to fix. The
+`ERROR werkzeug: ... Request timed out` line seen in that session's log
+is a separate, expected thing: the handler correctly closing one idle
+keep-alive connection after no request arrived on it for 10 seconds,
+the exact mechanism the exit-after-success fix relies on. It is logged
+at ERROR by Python's own `http.server`, which makes it look alarming
+mid-investigation; it is not evidence of a failure on its own.
+
+`threaded=True` was considered and deliberately not added to the main
+server. Ruling out the hypothesis above removes the main reason to
+consider it (the server was never shown to block on slow work), and
+adding it would introduce real, new risk that does not currently
+exist: `ProvisioningSession`'s mutable state
+(`self.state`, `self._error`, `self.connected_event`, and related
+fields) is designed around being touched from exactly one
+request-handling thread plus the one background join thread, not from
+several concurrent request-handling threads at once. Making that
+change safe would need its own concurrency review and its own tests;
+doing it as a side effect of an unrelated investigation, with no
+real-hardware evidence it is even needed, was not a reasonable trade
+for tonight.
+
+Still unconfirmed, and worth real-hardware testing before trusting
+this is fully closed: whether the credential submission on the session
+that prompted this reached the server at all. The partial log seen
+that night showed only GET requests (page loads, `/api/pair`,
+`/api/status` polling, Apple captive-portal probes) and the one
+benign timeout above; it did not include a search across the full log
+for `POST`, so it remains possible the "Connecting..." UI was simply
+caught mid-poll (`app.js`'s `pollStatus()` waits up to 40 seconds
+before giving up) rather than genuinely stuck, or that the nmcli
+timeout fix above is what was actually needed. Confirm on real
+hardware: submit credentials, wait the full 40 seconds, and check
+`systemctl status` actually goes `inactive (dead)`.
