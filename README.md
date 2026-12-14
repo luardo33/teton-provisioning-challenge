@@ -11,6 +11,24 @@ devices in a hospital wing. This file covers setup and how to run it.
 
 ## How it works, in short
 
+```mermaid
+sequenceDiagram
+    participant T as Technician
+    participant C as Configurator (phone)
+    participant D as Teton Device
+
+    D->>D: Start temporary Wi-Fi AP, show QR code + PIN
+    T->>C: Scan QR code
+    C->>D: Join temporary AP, open pairing page
+    T->>C: Enter facility Wi-Fi name, password, and PIN
+    C->>D: Send credentials (encrypted in the browser)
+    D->>D: Join the real facility network
+```
+
+Full detail, including the two independent encryption layers behind
+"encrypted in the browser," is in `docs/ARCHITECTURE.md` section 3.
+In words:
+
 1. The device generates a fresh keypair and a random one-time password,
    then starts a temporary Wi-Fi access point of its own
    (`Teton-Setup-<id>`).
