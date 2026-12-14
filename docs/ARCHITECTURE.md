@@ -792,6 +792,19 @@ Changes that would be needed:
    `docs/DEVELOPMENT_LOG.md` for the real-hardware session this came
    from.
 
+   A fourth finding, in the AP window itself (`AP_WINDOW_S`,
+   `_exit_after_ap_window_expires` above): when the window ran out
+   with nobody ever submitting credentials, only the HTTP/HTTPS
+   servers behind the AP were shut down, not the actual NetworkManager
+   access point. The setup Wi-Fi network kept broadcasting and stayed
+   joinable, with nothing listening behind it, until the next button
+   press replaced it. Fixed with `ProvisioningSession.close_ap()`
+   (`stop_access_point`, `disable_captive_dns`,
+   `remove_single_client_limit`, the same NetworkManager cleanup the
+   success path already does before attempting a join, just without
+   the join), called from `_exit_after_ap_window_expires` right before
+   it shuts the servers down. See `docs/DEVELOPMENT_LOG.md`.
+
    Not yet run against a real GPIO button, or even F12 on the actual
    Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
    exactly what has and has not been validated on real hardware so

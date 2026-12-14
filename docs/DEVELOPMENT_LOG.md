@@ -1133,3 +1133,48 @@ candidate list, falls back to the first candidate when nothing
 matches, and handles a single candidate. 237 tests passing.
 Not yet re-verified on the real laptop past this point; that is the
 next step.
+
+## The AP window's timeout only closed the servers, not the access point itself
+
+Asked directly, before testing it: if the AP window runs out with
+nobody pairing, should the actual Wi-Fi hotspot disappear too, not
+just stop responding? Reading `_exit_after_ap_window_expires`
+confirmed the concern. On timeout it shut down the main HTTPS server
+and the captive-portal HTTP server, but never called anything on
+`NetworkManager`. The setup AP itself, `stop_access_point()`'s job,
+is only ever invoked from `_connect_in_background`, which only runs
+once someone actually submits credentials through `/api/provision`.
+If nobody gets that far, the radio keeps broadcasting a password-
+protected, joinable network with nothing behind it until the next
+button press replaces it, for however long `wlo1` stays in AP mode on
+its own. A log line that said "closing the setup AP" was not fully
+true: it closed what was listening on top of the AP, not the AP.
+
+Fixed with a new `ProvisioningSession.close_ap()`
+(`device/provisioning_session.py`): the same three-call
+NetworkManager cleanup `_connect_in_background` already does right
+before attempting a join (`stop_access_point`, `disable_captive_dns`,
+`remove_single_client_limit`), reused rather than duplicated, just
+without the join itself, and resets `state` to `IDLE`.
+`_exit_after_ap_window_expires` (`device/app.py`) now calls it before
+shutting the servers down, so the hotspot itself comes down first,
+closing the exact window this was about: no stretch where the AP is
+still joinable but silent. Only reachable on the "ran out the clock,
+nobody ever connected" path, same as before; a real join still exits
+through `_exit_after_success`, which this change does not touch.
+
+Six new tests: four in `tests/test_session.py` for `close_ap()`
+directly (stops the AP, disables captive DNS and the client limit,
+resets state to `IDLE`, tolerates being called when nothing was ever
+started), two in `tests/test_app.py` confirming
+`_exit_after_ap_window_expires` calls it on timeout and does not call
+it on the already-connected early return. 243 tests passing.
+
+Not yet verified live. The real test in progress as this was written:
+a fresh AP opened on the real laptop, left alone deliberately for the
+full 5-minute window, against the pre-fix build, specifically to
+confirm the stale-but-joinable AP this entry describes actually
+happens on real hardware before the fix lands, not just in a unit
+test's idea of NetworkManager. The fix was built and shipped while
+that wait was already running, to be ready for the next rebuild once
+it's confirmed.
