@@ -890,3 +890,99 @@ process's actual timeout and signal-extend behavior in simulate mode.
 feature/button-instead-of-pin branch only; `master`'s PIN-based flow,
 already validated end to end on real hardware, is untouched by any of
 this.
+
+## Two bugs found testing the button on real hardware, and folding the two systemd units into one
+
+Installing the above package on the real Ubuntu laptop (purging an
+earlier install first, see below) surfaced two separate problems, one
+small and one architectural.
+
+**Bug 1: factory reset bypassed the button's own gate.** The button's
+whole point this morning was that the AP no longer comes up on its
+own; it needs a deliberate 3-6s press. Factory reset's own
+`_restart_service_into_setup_mode()` still called
+`systemctl restart teton-provisioning.service`, which brings the AP up
+immediately, same as the old always-on design. So a 6+s hold was the
+one case that still opened a live AP without ever going through the
+3-6s gesture every other case required. Fixed by having factory reset
+stop at clearing the marker and the saved connection profiles: no
+restart, no AP, device left exactly as a never-provisioned one,
+waiting for the next 3-6s press like any other case.
+
+**Bug 2 (really a design question, not a bug): did this need two
+systemd units at all?** Asked directly: `teton-provisioning.service`
+(one-shot, gated by the provisioned marker, exits on success or AP
+timeout) could not simply absorb the watcher, because once a device is
+provisioned that unit does not run at all, so there would be no
+process left to catch a button press for factory reset. That was true,
+but it answered the wrong question: the actual proposal was a single
+process that never exits, which starts and stops the AP/Flask side of
+things *in-process* rather than never running it at all. That holds up
+completely, and is a materially cleaner design: it removes an entire
+layer this branch had built that morning (`SIGUSR1` between processes,
+`systemctl start`/`kill`/`restart` as the way one process told the
+other what to do, a second unit file, a second set of postinst/postrm
+branches) in favor of direct method calls inside one process.
+
+The actual rework:
+
+- `device/app.py`: `run()`'s body (session, AP, cert, servers, the two
+  watcher threads) moved into a new `start_attempt()`, which starts
+  all of that on a background thread and returns immediately with an
+  `Attempt` handle (`.is_running()`, `.extend_window()`, `.stop()`)
+  instead of blocking until the process would have exited.
+  `start_attempt()` reassigns the module-level `session` each call
+  (the Flask routes already read that name dynamically, so a second
+  attempt's fresh PIN/keys just work, no new indirection needed).
+  `run()` itself is now a three-line wrapper: log, `start_attempt()`,
+  join its thread, so `python3 app.py` and `scripts/demo.sh` are
+  completely unaffected. The `SIGUSR1` signal handler is gone; nothing
+  needs to reach across a process boundary anymore.
+- `device/button_listener.py`: `_is_service_active`,
+  `_open_ap_window`, and `_restart_service_into_setup_mode`
+  (`subprocess`/`systemctl` calls) are gone, replaced by a small
+  `Orchestrator` class that holds at most one `Attempt` for the life
+  of this one process. `open_ap()` starts a fresh attempt or extends
+  the running one; `factory_reset()` stops any running attempt, clears
+  the marker and connections, and deliberately does not start a new
+  one (bug 1's fix lives here). `_start_attempt()` (a thin,
+  monkeypatchable wrapper) does `import app` lazily, inside itself,
+  the first time the button is actually pressed, not at process
+  startup: Flask/cryptography/werkzeug only get loaded into this
+  always-on process once they are actually needed, not for the whole
+  time it sits idle watching for a button.
+- `systemd/teton-button-watcher.service` deleted outright.
+  `systemd/teton-provisioning.service` is now the one unit: no
+  `ConditionPathExists=` (always runs, provisioned or not, same
+  reasoning the deleted watcher unit had), `Restart=always` (this
+  process's own main loop has no clean exit-0 case either), and its
+  `ExecStart` now points at `button_listener.py`, not `app.py`
+  directly.
+- `scripts/build_deb.sh`: packages one unit again instead of two;
+  `postinst` goes back to unconditionally enabling and starting it
+  (same shape as the very first version, before this branch existed,
+  just pointed at the merged unit now); `postrm` only ever
+  disables/stops the one unit.
+- Hit the same self-inflicted bug as this morning's unit file: a
+  comment in the new unit explaining the *absence* of
+  `ConditionPathExists=` and a non-restart-only policy literally
+  contained those tokens as prose, which tripped the regression tests
+  checking for their absence. Reworded the comments, same fix as
+  before.
+
+Verified: a real `app.start_attempt()` called twice in sequence in the
+same process produces two independent attempts with different
+PIN/password/QR each time (checked by hand, not just unit tests).
+`Orchestrator.open_ap()`/`.factory_reset()` exercised end to end
+against the real `app.py` (simulate mode, not mocked): open, open
+again while running (extends, does not replace), factory reset (stops
+the running attempt, clears state, and does *not* bring the AP back),
+then one more explicit open (works, fresh attempt). 231 tests passing
+after all of this (two systemd-unit tests and five
+subprocess-mocking button tests removed, replaced by five
+`start_attempt`/`Attempt` tests in `tests/test_app.py` and six
+`Orchestrator` tests in `tests/test_button_listener.py`).
+
+Still not re-run against the real F12/Ubuntu-laptop hardware past this
+point; that is the next step, now against the merged single-unit
+package. `master`'s PIN-based flow is untouched by any of this.

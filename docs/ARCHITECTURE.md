@@ -694,25 +694,47 @@ Changes that would be needed:
    the service it is meant to reset.
 
    **Update:** `device/button_listener.py`, on the `feature/button-instead-of-pin`
-   branch, is a working prototype of exactly this: a small, separate
-   process (not code inside `app.py`/`provisioning_session.py`'s own
-   lifecycle, for the reason above), packaged as its own always-on
-   `systemd/teton-button-watcher.service` unit, using a held keyboard
-   key as a development-only stand-in for the real GPIO button this
-   sandbox and the test laptop both lack. Its duration-classification
-   logic (3s vs. 6s+) is fully unit-tested with no hardware involved
-   (`tests/test_button_listener.py`). The 6+s factory-reset action
-   calls the same `ProvisioningSession.factory_reset()` this document's
-   item 8 describes, plus a `systemctl restart` of
-   `teton-provisioning.service`, the in-process equivalent of
-   `scripts/factory_reset.sh`'s own last step. The 3-6s action now
-   really opens a bounded AP window (`systemctl start` if dormant,
-   or a `SIGUSR1` to extend the window if one is already open, see
-   `device/app.py`'s `TETON_AP_WINDOW_S` and
-   `_exit_after_ap_window_expires`), not just a read-only check as its
-   first version was: this is what turns the button into an actual
-   replacement for the PIN's "a human is at the device right now"
-   property (item 7 above), rather than something sitting next to it.
+   branch, is a working prototype of exactly this: a small, always-on
+   process using a held keyboard key as a development-only stand-in
+   for the real GPIO button this sandbox and the test laptop both
+   lack, independent of any single provisioning attempt's own
+   lifecycle, for the reason above. Its duration-classification logic
+   (3s vs. 6s+) is fully unit-tested with no hardware involved
+   (`tests/test_button_listener.py`).
+
+   This started out, and for a while stayed, as two separate systemd
+   units: the always-on watcher, and `app.py` running as a second,
+   separately-started unit that the watcher controlled over
+   `systemctl start`/`kill --signal=SIGUSR1`. That second unit is gone
+   now. `device/button_listener.py` is itself what
+   `systemd/teton-provisioning.service` runs; it calls
+   `app.start_attempt()` directly, in the same process, to actually
+   bring the AP up, and the returned handle's `.extend_window()`/
+   `.stop()` to extend or tear it down, no `systemctl`/signal round
+   trip to a second process needed for any of it. See
+   `docs/DEVELOPMENT_LOG.md` for why this changed: a second
+   process coordinated over `systemctl` turned out to be real,
+   avoidable complexity, once the watcher is allowed to just host the
+   provisioning attempt itself instead of merely starting and
+   stopping a separate one.
+
+   The 3-6s action starts a new attempt if none is running, or extends
+   its bounded AP window if one already is (`device/app.py`'s
+   `TETON_AP_WINDOW_S` and `_exit_after_ap_window_expires`), not just a
+   read-only check as its first version was: this is what turns the
+   button into an actual replacement for the PIN's "a human is at the
+   device right now" property (item 7 above), rather than something
+   sitting next to it. The 6+s factory-reset action stops any attempt
+   that happens to be running, then calls the same
+   `ProvisioningSession.factory_reset()` this document's item 8
+   describes, and deliberately stops there: it does not bring the AP
+   back up itself. An earlier version of this did restart straight
+   into a fresh AP, which meant factory reset was the one way to get a
+   live AP without ever holding the button for the 3-6s window every
+   other case requires; see `docs/DEVELOPMENT_LOG.md` for that bug and
+   the fix. The device is left exactly as a never-provisioned one: no
+   AP, waiting for the next 3-6s press, same as any other case.
+
    Not yet run against a real GPIO button, or even F12 on the actual
    Ubuntu laptop; see this project's `docs/DEVELOPMENT_LOG.md` for
    exactly what has and has not been validated on real hardware so
