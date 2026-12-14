@@ -29,13 +29,19 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 sudo apt update
-sudo apt install -y python3 python3-pip nodejs npm network-manager curl
+sudo apt install -y python3 python3-pip python3-dev build-essential nodejs npm network-manager curl
 
 # curl is used by scripts/demo.sh to read the simulate-mode debug PIN
 # endpoint (see device/app.py's /api/debug/pin). It ships on most
 # desktop Ubuntu images but is not guaranteed, a minimal/server or live
 # image can be missing it, so it is installed explicitly rather than
 # assumed.
+#
+# python3-dev and build-essential are for evdev (requirements.txt),
+# used only by device/button_listener.py's prototype, not app.py
+# itself. evdev has no prebuilt wheel for most platforms, so pip
+# compiles a small C extension against Python's own headers; without
+# these two packages that compile step fails on a fresh machine.
 
 # Ubuntu's system Python is "externally managed" (PEP 668); without
 # --break-system-packages pip refuses to install anything outside a
