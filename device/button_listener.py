@@ -30,7 +30,10 @@ Design, matching docs/ARCHITECTURE.md section 6/7/8:
     standing one, which is what turns this 3-6s action from a no-op
     check (its first version, see docs/DEVELOPMENT_LOG.md) into an
     actual replacement for the PIN's "a human is at the device right
-    now" property.
+    now" property. Does nothing at all if the device is already
+    provisioned (_is_provisioned()): see that function's own docstring
+    for why this always-on process has to enforce that itself, instead
+    of relying on the boot-time gate master's one-shot service uses.
   - Hold 6+ seconds: factory reset
     (Orchestrator.factory_reset()). Stops any attempt that happens to
     be running (Attempt.stop()), then the same effect as running
@@ -161,6 +164,33 @@ def _start_attempt():
     return app.start_attempt()
 
 
+def _is_provisioned() -> bool:
+    """True once this device has successfully joined a real network and
+    provisioning_session.py's _mark_provisioned() wrote its marker
+    file. Imported lazily, same reason as _do_factory_reset below:
+    this process stays light until a button press actually needs the
+    answer, and provisioning_session alone (cryptography, but no
+    Flask/werkzeug) is far lighter than app.py's full stack
+    (_start_attempt above).
+
+    This is what open_ap() below checks before starting a new
+    attempt on an already-provisioned device. On master (the
+    PIN-based submission that ships), the equivalent guarantee comes
+    from systemd/teton-provisioning.service's boot-time
+    ConditionPathExists=, which never even starts the service once
+    this marker exists. This branch's service is always on, to watch
+    the button, so there is no boot-time gate to rely on; this check
+    is what replaces it, enforced per button press instead of per
+    boot. See docs/DEVELOPMENT_LOG.md for the gap this closes: an
+    earlier version of this method started a fresh attempt on any
+    3-6s press regardless of provisioned state, which let anyone who
+    could touch the button pull an already-working device back into
+    setup mode."""
+    import provisioning_session
+
+    return os.path.exists(provisioning_session.PROVISIONED_MARKER_PATH)
+
+
 def _do_factory_reset(interface: str) -> None:
     """A throwaway ProvisioningSession purely to call .factory_reset()
     on (removes the provisioned marker and the saved connection
@@ -196,13 +226,25 @@ class Orchestrator:
         one) is what makes a second press while the AP is already up
         extend it instead of silently replacing its session, keys, and
         AP password out from under whoever is mid-attempt on the
-        previous one."""
+        previous one.
+
+        If the device is already provisioned, this does nothing at
+        all (see _is_provisioned()'s own docstring for why this check
+        exists and what it replaces). The only way back into a state
+        where this starts a new attempt is factory_reset() below,
+        which clears the marker this checks."""
         if self._attempt_is_running():
             self._attempt.extend_window()
             logger.info("Setup AP already up, extended its open window instead of starting a new one")
-        else:
-            logger.info("Setup AP was not up, starting a new provisioning attempt")
-            self._attempt = _start_attempt()
+            return
+        if _is_provisioned():
+            logger.info(
+                "Device is already provisioned, ignoring open-AP press. "
+                "Factory reset (6+s) first to reconfigure."
+            )
+            return
+        logger.info("Setup AP was not up, starting a new provisioning attempt")
+        self._attempt = _start_attempt()
 
     def factory_reset(self, interface: str) -> None:
         """The 6+s button action. Stops any attempt that happens to be

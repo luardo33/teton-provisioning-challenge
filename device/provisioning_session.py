@@ -15,9 +15,13 @@ State machine:
 A real device must only run this flow when it actually needs
 provisioning (first boot with no saved facility-network credentials, or
 after a factory reset), not on every boot once it is already on the
-network. See PROVISIONED_MARKER_PATH below and
-systemd/teton-provisioning.service's ConditionPathExists=, which is the
-mechanism that enforces this at the systemd level.
+network. On master (the PIN-based submission that ships), that is
+enforced at the systemd level: see PROVISIONED_MARKER_PATH below and
+systemd/teton-provisioning.service's boot-time condition. On the
+feature/button-instead-of-pin branch, the service is always on to
+watch the button, so there is no boot-time gate; the same marker is
+instead checked per button press, by button_listener.py's
+Orchestrator.open_ap().
 """
 
 from __future__ import annotations
@@ -42,11 +46,15 @@ from network_manager import AP_CONNECTION_NAME, TARGET_CONNECTION_NAME, ApConfig
 logger = logging.getLogger("teton.session")
 
 # Written once this device has actually joined a real network (see
-# _connect_in_background's success branch). Its only consumer is
-# systemd/teton-provisioning.service's ConditionPathExists=!<this path>,
-# which skips starting the provisioning server on every later boot once
-# a device is already on the network, and runs it again after
-# scripts/factory_reset.sh removes this file. The path is deliberately
+# _connect_in_background's success branch). On master, its only
+# consumer is systemd/teton-provisioning.service's boot-time
+# condition, which skips starting the provisioning server on every
+# later boot once a device is already on the network, and runs it
+# again after scripts/factory_reset.sh removes this file. On the
+# feature/button-instead-of-pin branch, button_listener.py's
+# Orchestrator.open_ap() reads this same file directly, since that
+# branch's service has no boot-time gate to rely on (see this
+# module's own top docstring). The path is deliberately
 # a fixed, literal value, not an env-var override like
 # TETON_WIFI_INTERFACE: systemd's Condition= directives are evaluated
 # before EnvironmentFile=/Environment= are applied to the service's own

@@ -177,6 +177,67 @@ def test_open_ap_starts_fresh_if_the_previous_attempt_already_finished(monkeypat
     assert orchestrator._attempt is fresh
 
 
+def test_open_ap_does_nothing_when_the_device_is_already_provisioned(monkeypatch):
+    # Imported here, not at module level: see conftest.py's own
+    # autouse fixture docstring for why a module-level import of this
+    # name can go stale partway through the suite.
+    import provisioning_session
+
+    with open(provisioning_session.PROVISIONED_MARKER_PATH, "w", encoding="utf-8") as f:
+        f.write("provisioned\n")
+    started_a_new_one = []
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: started_a_new_one.append(1))
+    orchestrator = Orchestrator()
+
+    orchestrator.open_ap()
+
+    assert started_a_new_one == []
+    assert orchestrator._attempt is None
+
+
+def test_open_ap_still_extends_a_running_attempt_even_if_already_provisioned(monkeypatch):
+    """Belt and braces: the running check comes first in open_ap(), so
+    a legitimate in-progress attempt is never cut short by this marker
+    check, even in the edge case where both happen to be true at
+    once."""
+    import provisioning_session
+
+    running = _FakeAttempt(running=True)
+    started_a_new_one = []
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: started_a_new_one.append(1))
+    orchestrator = Orchestrator()
+    orchestrator._attempt = running
+
+    with open(provisioning_session.PROVISIONED_MARKER_PATH, "w", encoding="utf-8") as f:
+        f.write("provisioned\n")
+
+    orchestrator.open_ap()
+
+    assert running.extend_window_calls == 1
+    assert started_a_new_one == []
+
+
+def test_open_ap_works_again_once_the_provisioned_marker_is_gone(monkeypatch):
+    """Ties open_ap()'s gate to factory_reset()'s own effect: once the
+    marker this checks is removed, a 3-6s press starts a fresh attempt
+    again, same as a never-provisioned device."""
+    import provisioning_session
+
+    with open(provisioning_session.PROVISIONED_MARKER_PATH, "w", encoding="utf-8") as f:
+        f.write("provisioned\n")
+    fresh = _FakeAttempt()
+    monkeypatch.setattr(button_listener, "_start_attempt", lambda: fresh)
+    orchestrator = Orchestrator()
+
+    orchestrator.open_ap()  # blocked, still provisioned
+    assert orchestrator._attempt is None
+
+    os.remove(provisioning_session.PROVISIONED_MARKER_PATH)
+    orchestrator.open_ap()  # marker gone, starts fresh
+
+    assert orchestrator._attempt is fresh
+
+
 def test_factory_reset_stops_a_running_attempt_before_clearing_state(monkeypatch):
     running = _FakeAttempt(running=True)
     reset_calls = []
