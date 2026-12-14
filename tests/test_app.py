@@ -606,7 +606,7 @@ def test_api_provision_succeeds_with_no_pin_field_in_the_request_body(client):
     device_pub = crypto.public_key_from_b64(pairing.pubkey_b64)
     session_key = crypto.derive_session_key(configurator.private_key, device_pub)
     envelope = crypto.encrypt_payload(
-        session_key, {"ssid": "x", "password": "y"}, associated_data=session.device_id.encode()
+        session_key, {"ssid": "x", "password": "password"}, associated_data=session.device_id.encode()
     )
 
     resp = client.post(

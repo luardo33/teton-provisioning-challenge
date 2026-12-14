@@ -96,6 +96,48 @@ def _generate_ap_password(length: int = 12) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _validate_wifi_credentials(ssid: str, password: str) -> Optional[str]:
+    """Checks the already-stripped, already-nonempty ssid/password
+    against the real 802.11/WPA-PSK limits, returning an error message
+    if either is out of bounds, or None if both are fine.
+
+    This is the one place that matters: receive_credentials() below is
+    the single path every real submission (the web app, a future
+    alternate client, a hand-built test request) goes through, the same
+    reasoning the existing whitespace-trim comment there already gives.
+
+    - SSID: 802.11 allows at most 32 bytes. A control character (an
+      actual newline included) is rejected outright, independent of
+      what 802.11 technically allows in an SSID byte string: this
+      device writes the value straight into a NetworkManager keyfile
+      (an INI-style format with no escaping here), where a literal
+      newline would end the "ssid=" line early and let the rest of the
+      value be parsed as new keyfile directives. See
+      network_manager._reject_control_characters, which enforces this
+      same rule again at the point the file is written, as a second,
+      independent guard.
+    - Password: either exactly 64 hexadecimal characters (a raw PSK,
+      the other credential format WPA-PSK defines), or an 8-63
+      character passphrase. The passphrase-to-PSK derivation (PBKDF2)
+      that WPA-PSK defines is specified over ASCII only, so a passphrase
+      here must be printable ASCII (0x20-0x7E), which also rejects
+      control characters, including a literal newline, the same
+      reasoning as the SSID check above.
+    """
+    if len(ssid.encode("utf-8")) > 32:
+        return "Wi-Fi network name is too long (802.11 allows at most 32 bytes)."
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ssid):
+        return "Wi-Fi network name contains a character that isn't allowed."
+
+    is_raw_psk = len(password) == 64 and all(ch in "0123456789abcdefABCDEF" for ch in password)
+    if not is_raw_psk:
+        if not (8 <= len(password) <= 63):
+            return "Wi-Fi password must be 8-63 characters, or exactly 64 hex characters for a raw key."
+        if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in password):
+            return "Wi-Fi password contains a character that isn't allowed."
+    return None
+
+
 @dataclass
 class ProvisioningSession:
     interface: str
@@ -284,6 +326,22 @@ class ProvisioningSession:
             self.state = State.FAILED
             self._error = "Network name and password can't be empty."
             logger.warning("Rejected a provisioning attempt with an empty ssid or password")
+            raise ValueError(self._error)
+
+        # Beyond "not empty": reject anything that does not fit what
+        # 802.11/WPA-PSK actually allows, before this ever reaches
+        # NetworkManager. See _validate_wifi_credentials for why, which
+        # includes a real, security-relevant case: a value with an
+        # embedded control character (an actual newline, not whitespace,
+        # so .strip() above never touches it) would otherwise reach
+        # network_manager._write_target_connection_profile's keyfile
+        # write and could inject extra lines into that 0600 root-owned
+        # connection profile.
+        validation_error = _validate_wifi_credentials(ssid, password)
+        if validation_error:
+            self.state = State.FAILED
+            self._error = validation_error
+            logger.warning("Rejected a provisioning attempt: %s", validation_error)
             raise ValueError(self._error)
         logger.info("Credentials received for target ssid=%s", ssid)
 

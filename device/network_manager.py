@@ -146,6 +146,38 @@ class NetworkOperationError(RuntimeError):
     pass
 
 
+def _reject_control_characters(ssid: str, password: str) -> None:
+    """Raises ValueError if ssid or password contains a control character
+    (anything below 0x20, or 0x7F/DEL, newline and carriage return
+    included).
+
+    _write_target_connection_profile below writes both values straight
+    into a NetworkManager keyfile (an INI-style format), one key per
+    line, with a plain f-string and no escaping. A literal newline or
+    carriage return in either value would not just produce a malformed
+    SSID or password: it would end the current "ssid=" or "psk=" line
+    early and let whatever follows be parsed as new lines in that same
+    file, letting a crafted value inject arbitrary keys into a 0600
+    root-owned connection profile, for example a "key-mgmt=none" line
+    that disables WPA entirely.
+
+    provisioning_session.receive_credentials() is the one place every
+    real submission path goes through, and it already rejects this
+    before ever calling in here (see its own validation, which also
+    enforces the 802.11/WPA-PSK length limits this check does not).
+    This is a second, independent guard placed at the point the file is
+    actually written, so a future caller of connect_to_network() that
+    skips that validation still cannot corrupt a system connection
+    file.
+    """
+    for label, value in (("ssid", ssid), ("password", password)):
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+            raise ValueError(
+                f"Refusing to write a NetworkManager keyfile: {label} contains a "
+                "control character, which would corrupt the connection profile."
+            )
+
+
 def _redact_for_log(args: list[str]) -> list[str]:
     """Return a copy of an nmcli argument list with any value following a
     literal "password" token replaced. nmcli takes a Wi-Fi password as a
@@ -524,7 +556,12 @@ class NetworkManager:
         (start_access_point) is not changed by this: it is random,
         single-session, and expired within minutes of being shown, a
         different risk than a standing facility password.
+
+        Raises ValueError (via _reject_control_characters) if ssid or
+        password contains a control character, which this keyfile's
+        plain INI-style format has no escaping for.
         """
+        _reject_control_characters(ssid, password)
         if self.simulate:
             return os.path.join(NM_SYSTEM_CONNECTIONS_DIR, f"{TARGET_CONNECTION_NAME}.nmconnection")
         os.makedirs(NM_SYSTEM_CONNECTIONS_DIR, exist_ok=True)
@@ -580,8 +617,12 @@ class NetworkManager:
         within timeout_s, False otherwise. The password is written
         straight into a 0600 keyfile connection profile
         (_write_target_connection_profile), never passed to nmcli as a
-        command-line argument: only the non-secret SSID and interface
-        name still appear on the command line, in "connection up".
+        command-line argument. Neither does the SSID: "connection up"
+        below takes the fixed profile name (TARGET_CONNECTION_NAME) and
+        the interface name, not the SSID itself, so the real facility
+        SSID never reaches argv either. (An earlier version of this
+        docstring said the SSID still appeared there; it no longer
+        does.)
 
         The radio was just running in AP mode (start_access_point /
         stop_access_point). NetworkManager's scan cache is stale right
@@ -644,6 +685,21 @@ class NetworkManager:
                 "Gave up waiting for ssid to appear in scan results after %.0fs",
                 scan_timeout_s,
             )
+            return False
+
+        # receive_credentials() already validates ssid/password before a
+        # real submission ever reaches here, so this should never fire
+        # in practice. It exists for a caller that bypasses that
+        # validation: failing the join cleanly here, through the same
+        # retry/AP-restart path as a wrong password, beats letting
+        # _write_target_connection_profile's ValueError propagate out of
+        # this function, which callers (receive_credentials runs this on
+        # a background thread) do not expect and are not set up to
+        # catch.
+        try:
+            _reject_control_characters(ssid, password)
+        except ValueError as exc:
+            logger.error("Refusing to join target network: %s", exc)
             return False
 
         max_attempts = 2

@@ -367,6 +367,84 @@ def test_write_target_connection_profile_never_touches_disk_in_simulate_mode(tmp
     assert list(tmp_path.iterdir()) == []
 
 
+# -- keyfile-injection guard: _write_target_connection_profile writes
+# ssid/password straight into an INI-style file with no escaping, so a
+# literal newline in either one must be refused outright rather than
+# silently split into new keyfile lines. provisioning_session.py already
+# rejects this before calling in here; these tests cover the second,
+# independent guard at the point the file is actually written, in case a
+# future caller reaches this code without going through that
+# validation. ------------------------------------------------------------
+
+
+def test_write_target_connection_profile_rejects_a_password_with_a_newline(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+
+    with pytest.raises(ValueError, match="control character"):
+        nm._write_target_connection_profile("wlo1", "Bunkeren", "hunter2\nkey-mgmt=none")
+    # Must refuse before writing anything, not write a corrupted file.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_target_connection_profile_rejects_an_ssid_with_a_newline(tmp_path, monkeypatch):
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+
+    with pytest.raises(ValueError, match="control character"):
+        nm._write_target_connection_profile("wlo1", "Bunkeren\n[connection]\nid=evil", "hunter2")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_target_connection_profile_rejects_control_characters_even_in_simulate_mode(tmp_path, monkeypatch):
+    """The check runs before the simulate short-circuit, so a direct
+    caller gets the same refusal in tests as on real hardware, rather
+    than simulate mode silently waving through a value that would have
+    corrupted a real keyfile."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=True)
+
+    with pytest.raises(ValueError, match="control character"):
+        nm._write_target_connection_profile("wlo1", "Bunkeren", "hunter2\nkey-mgmt=none")
+
+
+def test_connect_to_network_fails_cleanly_instead_of_raising_on_a_malicious_password(tmp_path, monkeypatch):
+    """A caller that bypasses provisioning_session's own validation and
+    reaches connect_to_network directly with a value that would corrupt
+    the keyfile must get an ordinary False back, through the same
+    recovery path as a wrong password, not an unhandled exception out of
+    a function every existing caller treats as returning bool."""
+    import network_manager
+
+    monkeypatch.setattr(network_manager, "NM_SYSTEM_CONNECTIONS_DIR", str(tmp_path))
+    nm = NetworkManager(simulate=False)
+    calls = []
+
+    def record(args, **kwargs):
+        calls.append(list(args))
+        if "list" in args:
+            return _completed(stdout="Bunkeren\n")
+        return _completed()
+
+    with patch("network_manager.subprocess.run", side_effect=record), patch(
+        "network_manager.time.sleep"
+    ):
+        result = nm.connect_to_network("wlo1", "Bunkeren", "hunter2\nkey-mgmt=none", timeout_s=5, scan_timeout_s=5)
+
+    assert result is False
+    # Rejected right after the scan succeeds, before ever writing the
+    # keyfile or calling "connection load"/"connection up".
+    assert not any(call[:2] == ["connection", "load"] for call in calls)
+    assert not any(call[:2] == ["connection", "up"] for call in calls)
+    assert list(tmp_path.iterdir()) == []
+
+
 # -- logging must never contain the real Wi-Fi password ---------------------
 
 

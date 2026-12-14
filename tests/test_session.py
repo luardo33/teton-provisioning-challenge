@@ -86,7 +86,7 @@ def test_connected_event_stays_unset_after_a_failed_join(monkeypatch):
     # wired all the way through just for this one assertion.
     monkeypatch.setattr(session._nm, "connect_to_network", lambda *a, **k: False)
 
-    _configurator_send(session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "wrong"})
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "HospitalWing-Main", "password": "wrongpassword"})
     _wait_for_state(session, {State.CONNECTED, State.FAILED})
 
     assert session.state == State.FAILED
@@ -103,7 +103,7 @@ def test_receive_credentials_returns_before_the_network_switch_finishes():
     pairing = session.start()
 
     start = time.time()
-    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "x", "password": "y"})
+    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "x", "password": "password"})
     elapsed = time.time() - start
 
     assert result == {"status": "connecting"}
@@ -154,6 +154,105 @@ def test_receive_credentials_rejects_a_password_that_is_only_whitespace():
     assert session.state == State.FAILED
 
 
+# -- standards validation beyond "not empty": 802.11 SSID length and
+# WPA-PSK password format (either an 8-63 character passphrase or a
+# 64-character hex PSK), plus the keyfile-injection case: a password or
+# ssid with a literal newline, which .strip() above never touches since
+# it only trims the ends, not the middle. --------------------------------
+
+
+def test_receive_credentials_rejects_an_ssid_over_32_bytes():
+    """802.11 caps an SSID at 32 bytes. A too-long value must be
+    rejected here rather than reaching nmcli and failing with a less
+    clear error."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with pytest.raises(ValueError, match="too long"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "A" * 33, "password": "hunter2hunter2"})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_accepts_an_ssid_at_exactly_32_bytes():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "A" * 32, "password": "hunter2hunter2"})
+    assert result == {"status": "connecting"}
+
+
+def test_receive_credentials_rejects_a_password_shorter_than_8_characters():
+    """A WPA-PSK passphrase is 8-63 characters; nmcli/wpa_supplicant
+    would refuse anything shorter too, so catching it here gives a
+    clearer message than a confusing join failure."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with pytest.raises(ValueError, match="8-63 characters"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "short1"})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_rejects_a_password_longer_than_63_characters():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    with pytest.raises(ValueError, match="8-63 characters"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": "p" * 70})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_accepts_a_64_character_hex_string_as_a_raw_psk():
+    """Exactly 64 hex characters is the other credential format WPA-PSK
+    defines: a raw PSK, not a passphrase. It must be accepted even
+    though it is longer than the 63-character passphrase limit."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    raw_psk = "a1" * 32  # 64 hex characters
+    result = _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": raw_psk})
+    assert result == {"status": "connecting"}
+
+
+def test_receive_credentials_rejects_a_64_character_password_that_is_not_hex():
+    """64 characters is only valid as a raw hex PSK. A 64-character
+    passphrase (not hex) fits neither credential format WPA-PSK defines
+    and must be rejected, not silently accepted as if it were a PSK."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    not_hex_but_64_chars = "z" * 64
+    with pytest.raises(ValueError, match="8-63 characters"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": not_hex_but_64_chars})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_rejects_a_password_containing_a_newline():
+    """The real risk this guards against: _write_target_connection_profile
+    writes ssid/password straight into a NetworkManager keyfile (an
+    INI-style format) with no escaping. A literal newline survives
+    .strip() (which only trims the ends) and would let a crafted value
+    inject new lines, and therefore new keys, into that 0600 root-owned
+    connection profile. It must never reach that code at all."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    malicious_password = "hunter2\nkey-mgmt=none"
+    with pytest.raises(ValueError, match="character that isn't allowed"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": "Bunkeren", "password": malicious_password})
+    assert session.state == State.FAILED
+
+
+def test_receive_credentials_rejects_an_ssid_containing_a_newline():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    pairing = session.start()
+
+    malicious_ssid = "Bunkeren\n[connection]\nid=evil"
+    with pytest.raises(ValueError, match="character that isn't allowed"):
+        _configurator_send(session, pairing.pubkey_b64, {"ssid": malicious_ssid, "password": "hunter2hunter2"})
+    assert session.state == State.FAILED
+
+
 def test_receive_credentials_trims_whitespace_before_joining(monkeypatch):
     """A leading or trailing space typed, or auto-inserted by a phone
     keyboard, into the SSID or password field must never reach nmcli as
@@ -171,10 +270,10 @@ def test_receive_credentials_trims_whitespace_before_joining(monkeypatch):
         return True
 
     monkeypatch.setattr(session._nm, "connect_to_network", record_and_succeed)
-    _configurator_send(session, pairing.pubkey_b64, {"ssid": "  Bunkeren  ", "password": " hunter2 "})
+    _configurator_send(session, pairing.pubkey_b64, {"ssid": "  Bunkeren  ", "password": " hunter22 "})
     _wait_for_state(session, {State.CONNECTED, State.FAILED})
 
-    assert seen == {"ssid": "Bunkeren", "password": "hunter2"}
+    assert seen == {"ssid": "Bunkeren", "password": "hunter22"}
 
 
 def test_credentials_encrypted_for_a_different_device_id_are_rejected():
