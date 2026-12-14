@@ -1338,3 +1338,30 @@ format, so this is a test-data fix, not a behavior change. Full suite:
 
 See `docs/ARCHITECTURE.md` section 7 for the write-up of both checks
 and why they are layered this way.
+
+## Merging the button flow into master, and a documentation sweep
+
+`feature/button-instead-of-pin` merged into `master` today as a clean
+fast-forward (`f00b54d..4db94fc`, 32 files changed), once the
+real-hardware button validation described above was confirmed.
+`master` is now the button flow: holding the setup button 3-6s opens
+the setup AP, 6+ seconds factory-resets, and there is no PIN anymore.
+The old PIN-based flow this log's earlier entries describe is design
+history, not current behavior.
+
+Rebuilding and reinstalling the `.deb` from the merged `master` on the
+Ubuntu laptop surfaced two stale strings baked into the running
+service: the systemd unit's own `Description=` line and
+`button_listener.py`'s own startup log line both still said this was
+a prototype "not part of the submission on master." With the merge,
+that framing is no longer true: this is what master ships. That
+prompted a repo-wide sweep for the same stale framing ("this branch",
+"feature/button-instead-of-pin", "not part of the submission",
+"master's own PIN-based ___") across code comments, docstrings, and
+docs. All found instances were fixed except one that cannot be: the
+13 real-hardware screenshots in `docs/CONFIGURATION_GUIDE.md` (also
+served live at `GET /help`) still show the old PIN-based setup page,
+and retaking them needs a phone and the physical hardware, which this
+pass did not have. That guide got an explicit "Update" notice at the
+top instead of a silent rewrite, pointing to `README.md` and
+`docs/BUTTON_TESTING.md` for the current flow.

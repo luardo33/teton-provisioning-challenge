@@ -49,6 +49,18 @@ modes` should include `AP`).
 
 ## 3. How credentials are protected in transit
 
+**Update, see section 6 item 8:** the sequence diagram and the "Authenticating
+the configurator" subsection below show the PIN as originally
+designed. `master` no longer has a PIN anywhere; a held physical
+button (or, pre-button, the technician's own terminal session) now
+proves the same "a human is at the device right now" fact the PIN
+existed for, and `/api/provision` does not take or check one. Nothing
+else here changed: the two-layer encryption, the fingerprint check,
+the per-IP rate limit, and the nmcli-argv-password fix below are all
+exactly as current as described. Read the PIN mentions below as the
+design history that led to today's flow, not as current behavior; see
+section 6 item 8 for the removal itself and the reasoning.
+
 The full exchange, before the two layers below are explained in detail:
 
 ```mermaid
@@ -693,8 +705,8 @@ Changes that would be needed:
    `teton-provisioning.service` itself, rather than code living inside
    the service it is meant to reset.
 
-   **Update:** `device/button_listener.py`, on the `feature/button-instead-of-pin`
-   branch, is a working prototype of exactly this: a small, always-on
+   **Update:** `device/button_listener.py` is a working prototype of
+   exactly this: a small, always-on
    process using a held keyboard key as a development-only stand-in
    for the real GPIO button this sandbox and the test laptop both
    lack, independent of any single provisioning attempt's own
@@ -751,7 +763,7 @@ Changes that would be needed:
    before starting a new attempt, and does nothing if it is already
    set. Only `factory_reset()` clears it, so reconfiguring a
    provisioned device now needs the same two deliberate actions
-   (reset, then open) this branch's design already implies, not one.
+   (reset, then open) this design already implies, not one.
    See `docs/DEVELOPMENT_LOG.md` for this fix and an unrelated
    test-isolation bug it surfaced along the way.
 
@@ -809,7 +821,7 @@ Changes that would be needed:
    button behaves alongside the PIN. With the provisioned-gate fix
    landed and confirmed on real hardware, the PIN credential check in
    `provisioning_session.receive_credentials()` has now actually been
-   removed on this branch, not just discussed as a future possibility
+   removed, not just discussed as a future possibility
    the way items 6-8 above frame it: `/api/provision` no longer takes
    or checks a `pin` field at all, `/api/debug/pin` is gone, and
    `PairingInfo`/the QR banner/the configurator web form and CLI no
@@ -827,16 +839,19 @@ Changes that would be needed:
    coming back.
 
    F12 on the actual Ubuntu laptop has since been validated
-   end to end, including the four fixes above; see
-   `docs/DEVELOPMENT_LOG.md` for the real-hardware findings and
-   `docs/BUTTON_TESTING.md` for how to build, install, and exercise
-   the flow yourself. The PIN removal itself is not yet validated on
-   real hardware, only in simulate mode (`scripts/demo.sh`) and the
-   automated test suite; that is the next real-hardware step for this
-   branch. A real GPIO button has still not been tried either.
-   Not merged into the PIN-based submission on `master` either way:
-   that flow is unchanged and is what ships unless this branch
-   reaches real-hardware validation first.
+   end to end, including the four fixes above and the PIN removal
+   itself, which joined a real facility network with no PIN anywhere
+   in the request; see `docs/DEVELOPMENT_LOG.md` for the real-hardware
+   findings and `docs/BUTTON_TESTING.md` for how to build, install,
+   and exercise the flow yourself. A real GPIO button has still not
+   been tried, only the keyboard stand-in described above.
+
+   This flow (button instead of PIN) is what `master` now ships. It
+   was developed on `feature/button-instead-of-pin` and merged once
+   real-hardware validation above was confirmed; the PIN-based flow
+   this section's items 6-8 describe is no longer what runs, kept here
+   as the design history that led to this one, not as a description of
+   current behavior.
 
    This also feeds directly into item 3's fleet audit trail: "device
    #137 was factory reset at 14:32 by a technician" is exactly the kind

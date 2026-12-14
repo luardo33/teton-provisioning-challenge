@@ -93,14 +93,13 @@ def test_survives_a_dropped_connection_mid_poll_instead_of_crashing():
 
 
 def test_no_pin_argument_exists_at_all(capsys):
-    """Regression test for feature/button-instead-of-pin: this CLI used
-    to require --pin (or a blocking input() prompt for it) before
-    --yes could be used for scripted/CI runs at all. With the PIN
-    requirement dropped (see device/app.py,
-    device/provisioning_session.py), --pin is not a recognized
-    argument any more, and must fail argparse's own way (exit code 2,
-    "unrecognized arguments" on stderr), not this tool's old
-    no-one-to-prompt message."""
+    """Regression test for the PIN removal: this CLI used to require
+    --pin (or a blocking input() prompt for it) before --yes could be
+    used for scripted/CI runs at all. With the PIN requirement dropped
+    (see device/app.py, device/provisioning_session.py), --pin is not
+    a recognized argument any more, and must fail argparse's own way
+    (exit code 2, "unrecognized arguments" on stderr), not this tool's
+    old no-one-to-prompt message."""
     with patch.object(
         sys,
         "argv",
@@ -113,8 +112,8 @@ def test_no_pin_argument_exists_at_all(capsys):
 
 def test_yes_with_no_pin_option_works_fine():
     """--yes used to require --pin to avoid hanging on a blocking
-    input(). With no PIN step at all on this branch, --yes alone must
-    work without any special-casing."""
+    input(). With no PIN step at all now, --yes alone must work
+    without any special-casing."""
     code = _run_main(
         _base_argv(),
         _pair_payload(),

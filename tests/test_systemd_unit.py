@@ -1,10 +1,10 @@
 """
 Guards against the shipped systemd/teton-provisioning.service file
-silently losing the properties that actually make it work as this
-branch's one always-on unit (Restart=always, no ConditionPathExists=
-gating it to only unprovisioned devices, an ExecStart pointing at
+silently losing the properties that actually make it work as the one
+always-on unit (Restart=always, no ConditionPathExists= gating it to
+only unprovisioned devices, an ExecStart pointing at
 button_listener.py, not app.py directly) or breaking its own syntax in
-a future edit. An earlier version of this branch packaged a second,
+a future edit. An earlier version of this design packaged a second,
 separate always-on watcher unit with its own test file for these same
 properties; both were folded into this one unit and this one test
 file when button_listener.py became the thing systemd itself starts,

@@ -15,13 +15,13 @@ State machine:
 A real device must only run this flow when it actually needs
 provisioning (first boot with no saved facility-network credentials, or
 after a factory reset), not on every boot once it is already on the
-network. On master (the PIN-based submission that ships), that is
-enforced at the systemd level: see PROVISIONED_MARKER_PATH below and
-systemd/teton-provisioning.service's boot-time condition. On the
-feature/button-instead-of-pin branch, the service is always on to
-watch the button, so there is no boot-time gate; the same marker is
-instead checked per button press, by button_listener.py's
-Orchestrator.open_ap().
+network. The systemd service (systemd/teton-provisioning.service) is
+always on, to watch the button, so there is no boot-time gate on the
+unit itself; PROVISIONED_MARKER_PATH below is instead checked per
+button press, by button_listener.py's Orchestrator.open_ap(). An
+earlier version of this design ran app.py directly under systemd with
+a boot-time ConditionPathExists= gate on this same marker, before the
+button and its always-on watcher existed; see docs/DEVELOPMENT_LOG.md.
 """
 
 from __future__ import annotations
@@ -45,15 +45,14 @@ from network_manager import AP_CONNECTION_NAME, TARGET_CONNECTION_NAME, ApConfig
 logger = logging.getLogger("teton.session")
 
 # Written once this device has actually joined a real network (see
-# _connect_in_background's success branch). On master, its only
-# consumer is systemd/teton-provisioning.service's boot-time
-# condition, which skips starting the provisioning server on every
-# later boot once a device is already on the network, and runs it
-# again after scripts/factory_reset.sh removes this file. On the
-# feature/button-instead-of-pin branch, button_listener.py's
-# Orchestrator.open_ap() reads this same file directly, since that
-# branch's service has no boot-time gate to rely on (see this
-# module's own top docstring). The path is deliberately
+# _connect_in_background's success branch). button_listener.py's
+# Orchestrator.open_ap() reads this file directly on every button
+# press, since the service itself has no boot-time gate to rely on
+# (see this module's own top docstring); an earlier version of this
+# design instead gated the service's own boot-time start on this file
+# via systemd/teton-provisioning.service's ConditionPathExists=, back
+# when app.py ran directly under systemd with no always-on watcher.
+# The path is deliberately
 # a fixed, literal value, not an env-var override like
 # TETON_WIFI_INTERFACE: systemd's Condition= directives are evaluated
 # before EnvironmentFile=/Environment= are applied to the service's own
@@ -229,9 +228,9 @@ class ProvisioningSession:
         disable_captive_dns, remove_single_client_limit), just without
         the join itself. Used when nobody ever submits credentials
         before the AP's open window runs out (see app.py's
-        _exit_after_ap_window_expires, feature/button-instead-of-pin
-        branch), so the device is not left broadcasting a joinable,
-        password-protected network with nothing listening behind it.
+        _exit_after_ap_window_expires), so the device is not left
+        broadcasting a joinable, password-protected network with
+        nothing listening behind it.
         Every one of these NetworkManager calls is already
         best-effort, so this is safe to call even if start() was never
         called or the AP was already brought down some other way."""
@@ -255,12 +254,12 @@ class ProvisioningSession:
         configurator using the session key derived from
         (configurator_private_key, our_public_key).
 
-        No PIN is checked here on this branch. master's PIN existed to
-        prove the configurator had physical access to the device: GET
-        /api/pair hands the device's public key to anyone on the setup
-        AP, so knowing the key proves nothing about having seen the
-        device, and the PIN, read off the device's own screen, closed
-        that gap for a purely remote attacker. On this branch, the
+        No PIN is checked here. An earlier version of this design had
+        one, to prove the configurator had physical access to the
+        device: GET /api/pair hands the device's public key to anyone
+        on the setup AP, so knowing the key proves nothing about
+        having seen the device, and the PIN, read off the device's own
+        screen, closed that gap for a purely remote attacker. Now, the
         setup AP itself cannot exist in the first place without someone
         physically holding Orchestrator's button for 3-6s (see
         button_listener.py and docs/ARCHITECTURE.md section 3): nobody

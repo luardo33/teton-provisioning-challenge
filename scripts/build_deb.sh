@@ -77,19 +77,19 @@ find "$PKGROOT$INSTALL_PATH" -name "*.pyc" -delete 2>/dev/null || true
 # Ships the exact same file the manual "Installing as a systemd
 # service" README section tells someone to hand-edit; here it needs no
 # editing, because INSTALL_PATH above matches its baked-in placeholder.
-# feature/button-instead-of-pin branch: this one unit is now both the
-# button watcher and the thing that starts a provisioning attempt
-# in-process once the button is held (see that unit's own comments);
-# an earlier version of this branch packaged those as two separate
-# units, folded into this one, see docs/DEVELOPMENT_LOG.md.
+# This one unit is now both the button watcher and the thing that
+# starts a provisioning attempt in-process once the button is held
+# (see that unit's own comments); an earlier version of this design
+# packaged those as two separate units, folded into this one, see
+# docs/DEVELOPMENT_LOG.md.
 cp systemd/teton-provisioning.service "$PKGROOT/lib/systemd/system/"
 
 # This becomes /etc/teton-provisioning.env on the target, the one file
 # a real install is actually expected to edit (TETON_WIFI_INTERFACE).
 cp systemd/teton-provisioning.env.example "$PKGROOT/etc/teton-provisioning.env"
 
-# python3-evdev (feature/button-instead-of-pin branch's button
-# prototype, device/button_listener.py) lives in Ubuntu's Universe
+# python3-evdev (the button prototype, device/button_listener.py)
+# lives in Ubuntu's Universe
 # component, not Main; most desktop images have Universe enabled by
 # default, but a minimal/server image might not, in which case `apt
 # install ./this.deb` would fail to resolve it with a clear "unable to
@@ -169,7 +169,7 @@ fi
 # This unit is now both the button watcher and the thing that starts a
 # provisioning attempt in-process once the button is held (see
 # systemd/teton-provisioning.service's own comments; an earlier
-# version of this branch enabled a separate button-watcher unit here
+# version of this design enabled a separate button-watcher unit here
 # instead and left this one to be started on demand, folded into this
 # one unconditional enable, see docs/DEVELOPMENT_LOG.md). It has no
 # "only run while unprovisioned" gate of its own and does not depend

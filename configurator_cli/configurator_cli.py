@@ -24,10 +24,9 @@ self-signed cert unless you have installed it as trusted). --yes skips
 the interactive "does this fingerprint match the device screen?" prompt,
 for scripted/CI use only; a real technician run should never pass --yes.
 
-No --pin option: this tool talks to the feature/button-instead-of-pin
-branch's device/app.py, which dropped the PIN requirement (see that
-file and device/provisioning_session.py). master's own PIN-based
-submission is unaffected; this CLI tool ships only on this branch.
+No --pin option: device/app.py dropped the PIN requirement (see that
+file and device/provisioning_session.py); a held physical button
+proves the same physical-presence fact a PIN would.
 """
 
 from __future__ import annotations

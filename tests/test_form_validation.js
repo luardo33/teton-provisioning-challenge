@@ -42,9 +42,9 @@ assert.strictEqual(canSubmit(true, "HospitalWing-Main", "   "), false);
 // this enabled/disabled check's job to reject outright.
 assert.strictEqual(canSubmit(true, "  HospitalWing-Main  ", " hunter2hunter2 "), true);
 
-// No PIN parameter at all: this app ships on feature/button-instead-of-pin,
-// which dropped the PIN step. A caller passing a 4th argument should have
-// no effect, confirming the function does not silently depend on it.
+// No PIN parameter at all: this app dropped the PIN step. A caller
+// passing a 4th argument should have no effect, confirming the
+// function does not silently depend on it.
 assert.strictEqual(canSubmit(true, "HospitalWing-Main", "hunter2hunter2", "ignored"), true);
 
 console.log("test_form_validation.js: all assertions passed");

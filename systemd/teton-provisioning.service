@@ -1,5 +1,5 @@
 [Unit]
-Description=Teton Device provisioning and button watcher (feature/button-instead-of-pin branch: not part of the PIN-based submission on master)
+Description=Teton Device provisioning and button watcher
 # NetworkManager has to be up first: nmcli calls (via network_manager.py)
 # are needed both to bring up the setup AP once a provisioning attempt
 # starts, and for the factory-reset action's connection cleanup.
@@ -13,7 +13,7 @@ Wants=NetworkManager.service
 # device can ever be factory-reset back into setup mode (see
 # docs/ARCHITECTURE.md section 6/7/8). It must run on every boot,
 # provisioned or not, same reasoning as the always-on watcher an
-# earlier version of this branch packaged as a second, separate unit;
+# earlier version of this design packaged as a second, separate unit;
 # see docs/DEVELOPMENT_LOG.md for why that was folded into this one
 # instead.
 
@@ -38,8 +38,8 @@ ExecStart=/usr/bin/python3 /opt/teton-provisioning-challenge/device/button_liste
 # Standard practice for any Python process run under systemd, not
 # specific to this project: stdout is a pipe to journald here, never a
 # tty, so Python fully buffers it instead of flushing per line. Without
-# this, the pairing banner (the only place the setup AP's password,
-# fingerprint, and PIN are shown) can sit unflushed in the buffer for
+# this, the pairing banner (the only place the setup AP's password and
+# fingerprint are shown) can sit unflushed in the buffer for
 # as long as a provisioning attempt runs waiting for a configurator,
 # invisible in `journalctl` the whole time. Caught on real hardware the
 # first time this ran under systemd instead of an interactive terminal;
@@ -92,7 +92,7 @@ User=root
 # exit, leaving the device with no button watcher at all and no
 # obvious symptom until someone tries the button and nothing happens;
 # restarting unconditionally is what an earlier, separate always-on
-# watcher unit on this branch already used for the same reason, see
+# watcher unit already used for the same reason, see
 # docs/DEVELOPMENT_LOG.md.
 Restart=always
 RestartSec=3

@@ -304,9 +304,8 @@ def test_exit_after_success_tolerates_no_captive_server():
 
 # -- the AP window (device/app.py's _exit_after_ap_window_expires): bounds
 # how long the setup AP stays up with nobody provisioned yet, so the
-# button-instead-of-PIN prototype's "open the AP" action
-# (device/button_listener.py, feature/button-instead-of-pin branch, not
-# part of this submission) opens it for a limited time, not forever
+# button's "open the AP" action (device/button_listener.py) opens it
+# for a limited time, not forever
 
 
 def test_ap_window_closes_the_servers_if_nobody_provisions_in_time():
@@ -429,10 +428,10 @@ def test_ap_window_tolerates_no_captive_server():
 
 
 # -- start_attempt()/Attempt: what lets button_listener.py's always-on
-# process (feature/button-instead-of-pin branch) start more than one
-# provisioning attempt across its own lifetime, one at a time, without
-# the systemctl/SIGUSR1 round trip an earlier version of this needed to
-# reach a second process; see docs/DEVELOPMENT_LOG.md.
+# process start more than one provisioning attempt across its own
+# lifetime, one at a time, without the systemctl/SIGUSR1 round trip an
+# earlier version of this needed to reach a second process; see
+# docs/DEVELOPMENT_LOG.md.
 
 
 def _start_test_attempt(monkeypatch, **overrides):
@@ -593,9 +592,9 @@ def test_an_accepted_attempt_still_counts_toward_the_limit(client, monkeypatch):
     assert second.status_code == 429
 
 
-# -- PIN removal (feature/button-instead-of-pin): see
-# provisioning_session.receive_credentials's own docstring for why.
-# These guard the HTTP surface against it quietly coming back.
+# -- PIN removal: see provisioning_session.receive_credentials's own
+# docstring for why. These guard the HTTP surface against it quietly
+# coming back.
 
 
 def test_api_provision_succeeds_with_no_pin_field_in_the_request_body(client):
@@ -624,8 +623,8 @@ def test_api_provision_succeeds_with_no_pin_field_in_the_request_body(client):
 def test_api_debug_pin_route_no_longer_exists(client):
     """Existed only so a human-free test/demo harness could learn the
     PIN the way a real technician reads it off the screen. With no PIN
-    on this branch, the route is gone entirely, in simulate mode too,
-    not just disabled outside it."""
+    anymore, the route is gone entirely, in simulate mode too, not
+    just disabled outside it."""
     resp = client.get("/api/debug/pin")
     assert resp.status_code == 404
 

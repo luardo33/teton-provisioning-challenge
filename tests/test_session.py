@@ -504,13 +504,12 @@ def test_failed_join_skips_rehijack_if_the_restarted_ap_ip_is_unknown(monkeypatc
     assert "captive-portal DNS hijack skipped" in caplog.text
 
 
-#  -- PIN removal (feature/button-instead-of-pin): master's setup PIN
-#  proved physical presence at the device because it never crossed the
-#  network. On this branch the setup AP itself cannot come up without
-#  someone physically holding the button for 3-6s (see
-#  button_listener.py), which proves the same thing, so the PIN was
-#  removed rather than kept redundant. These tests guard against it
-#  quietly coming back.
+#  -- PIN removal: the old setup PIN proved physical presence at the
+#  device because it never crossed the network. Now the setup AP
+#  itself cannot come up without someone physically holding the button
+#  for 3-6s (see button_listener.py), which proves the same thing, so
+#  the PIN was removed rather than kept redundant. These tests guard
+#  against it quietly coming back.
 
 
 def test_pairing_info_has_no_pin_field():
@@ -665,10 +664,9 @@ def test_factory_reset_marker_removal_failure_is_logged_not_raised(tmp_path, mon
 
 # -- close_ap(): tears the setup AP down when nobody ever submits
 # credentials before its open window runs out (app.py's
-# _exit_after_ap_window_expires, feature/button-instead-of-pin
-# branch), as opposed to factory_reset() above, which additionally
-# clears the provisioned marker and is used for a device that already
-# has (or had) real credentials.
+# _exit_after_ap_window_expires), as opposed to factory_reset() above,
+# which additionally clears the provisioned marker and is used for a
+# device that already has (or had) real credentials.
 
 
 def test_close_ap_stops_the_access_point(monkeypatch):

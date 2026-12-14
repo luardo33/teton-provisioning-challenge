@@ -35,39 +35,27 @@ technician. This does not require trusting IPs for anything else, it
 only slows down one noisy source without touching any other device on
 the same AP.
 
-On master (the PIN-based submission that ships), POST /api/provision
-also requires a PIN shown only on the device's own screen/terminal,
-never served by GET /api/pair or any other endpoint. That is what
-closes the gap above for someone who never had physical access to the
-device: knowing the public key is not enough. It is not, and cannot
-be, a defense against someone who can see the device's own screen,
-since they read the same PIN a real technician would; see
-docs/ARCHITECTURE.md.
-
-On this branch (feature/button-instead-of-pin), /api/provision no
-longer checks a PIN at all: the setup AP this endpoint is reached
-over cannot come up in the first place without someone physically
-holding the button for 3-6s (see device/button_listener.py), which is
-the same physical-presence guarantee the PIN existed to provide.
-Requiring both would mean proving the same thing twice; see
-provisioning_session.receive_credentials's own docstring and
-docs/ARCHITECTURE.md section 3 for the fuller reasoning, including why
-the fingerprint-confirmation step stays regardless (it guards against
-a different thing, a rogue device, that physical access to a button
-does nothing to rule out).
+POST /api/provision does not check a PIN: the setup AP this endpoint
+is reached over cannot come up in the first place without someone
+physically holding the button for 3-6s (see device/button_listener.py),
+which is the same physical-presence guarantee a PIN would provide.
+An earlier version of this design used a one-time PIN instead, before
+the button existed; see provisioning_session.receive_credentials's own
+docstring and docs/ARCHITECTURE.md section 3 and section 6 item 8 for
+the fuller reasoning, including why the fingerprint-confirmation step
+stays regardless (it guards against a different thing, a rogue
+device, that physical access to a button does nothing to rule out).
 
 The setup AP a provisioning attempt brings up (see start_attempt()
 below) closes itself after TETON_AP_WINDOW_S seconds if nobody has
 successfully provisioned by then (see _exit_after_ap_window_expires
-below), not just after a successful join. This is what makes the
-button-driven prototype's 3-6s "open the AP" action
-(device/button_listener.py, feature/button-instead-of-pin branch, not
-part of this submission) a bounded window rather than a standing one;
-see docs/ARCHITECTURE.md section 6/7.
+below), not just after a successful join. This is what makes
+button_listener.py's 3-6s "open the AP" action a bounded window
+rather than a standing one; see docs/ARCHITECTURE.md section 6/7.
 
 start_attempt() is what makes one provisioning attempt restartable
-without restarting this whole process: button_listener.py (the same
-branch) is now the always-on process, and it calls start_attempt()
+without restarting this whole process: button_listener.py is now the
+always-on process, and it calls start_attempt()
 itself, in the same process, each time the button opens the AP, and
 start_attempt()'s returned Attempt's .extend_window()/.stop() each
 time the button is pressed again or a factory reset happens. This
@@ -381,9 +369,8 @@ def _exit_after_ap_window_expires(
     """Closes the setup AP, both the HTTP/HTTPS servers behind it and
     the actual NetworkManager access point itself
     (session.close_ap()), if nobody provisions within window_s of
-    this being called. Exists so the button-instead-of-PIN
-    prototype's "open the AP" action (device/button_listener.py, not
-    part of this submission) opens a bounded window, not a standing
+    this being called. Exists so the button's "open the AP" action
+    (device/button_listener.py) opens a bounded window, not a standing
     one; see AP_WINDOW_S above and docs/ARCHITECTURE.md section 6/7.
 
     Closing session.close_ap() here, not just the servers, is a fix,
@@ -429,11 +416,10 @@ def _exit_after_ap_window_expires(
 class Attempt:
     """A handle to one in-progress (or just-finished) provisioning
     attempt, returned by start_attempt() below. Lets a long-lived
-    caller (button_listener.py's Orchestrator, feature/button-
-    instead-of-pin branch) start as many attempts as it wants across
-    its own lifetime, one at a time, without the caller's own process
-    ever exiting between them: extend_window()/stop() act directly on
-    this attempt's own threading.Event and servers, in the same
+    caller (button_listener.py's Orchestrator) start as many attempts
+    as it wants across its own lifetime, one at a time, without the
+    caller's own process ever exiting between them: extend_window()/stop()
+    act directly on this attempt's own threading.Event and servers, in the same
     process, instead of the systemctl/SIGUSR1 round-trip an earlier
     version of this design needed to reach a second process; see
     docs/DEVELOPMENT_LOG.md."""
@@ -588,8 +574,8 @@ def run():
     one attempt and blocks until it is done (a successful join, or the
     AP window running out with nobody provisioned), same observable
     behavior this process has always had. button_listener.py's
-    Orchestrator (feature/button-instead-of-pin branch) calls
-    start_attempt() directly instead, to start more than one across
+    Orchestrator calls start_attempt() directly instead, to start more
+    than one across
     its own longer lifetime; see that module and
     docs/DEVELOPMENT_LOG.md."""
     # The one line this process is otherwise missing: confirmation of

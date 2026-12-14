@@ -20,8 +20,8 @@
  * renders consistently, so the button's own enabled state needed to
  * reflect this directly instead.
  *
- * No PIN field here: this app ships on feature/button-instead-of-pin,
- * which dropped the PIN step entirely (see device/app.py and
+ * No PIN field here: this app dropped the PIN step entirely in favor
+ * of the physical button hold (see device/app.py and
  * device/provisioning_session.py).
  */
 

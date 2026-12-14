@@ -1,5 +1,20 @@
 # Teton Device: step-by-step configuration guide
 
+**Update, 2026-12-14: this guide and all 13 screenshots below predate
+a design change.** The one-time setup PIN shown throughout this guide
+has been removed. A technician now holds a physical setup button (or
+`F12` on a keyboard, for now) for 3-6 seconds to open the setup AP
+instead, and the same hold for 6+ seconds does a factory reset; there
+is no PIN step on the setup page anymore. See `README.md`'s "How it
+works, in short" section and `docs/BUTTON_TESTING.md` for the current
+flow, and `docs/ARCHITECTURE.md` section 6 for why the PIN was dropped.
+The screenshots below (the setup page's PIN field included) cannot be
+retaken without a phone and the physical hardware, so they, and the
+step-by-step text under them, are left as they were and should be read
+as a record of the earlier PIN-based flow, not the current one. This
+also applies to this guide as served live by the device at `GET
+/help`.
+
 This is a technician-facing walkthrough of the provisioning flow,
 captured on real hardware (an ASUS VivoBook running Ubuntu 26.04 LTS,
 Wi-Fi interface `wlo1`) rather than the simulated demo. From Step 2

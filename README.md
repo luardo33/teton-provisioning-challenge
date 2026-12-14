@@ -17,10 +17,11 @@ sequenceDiagram
     participant C as Configurator (phone)
     participant D as Teton Device
 
-    D->>D: Start temporary Wi-Fi AP, show QR code + PIN
+    T->>D: Hold the setup button 3-6s
+    D->>D: Start temporary Wi-Fi AP, show QR code + fingerprint
     T->>C: Scan QR code
     C->>D: Join temporary AP, open pairing page
-    T->>C: Enter facility Wi-Fi name, password, and PIN
+    T->>C: Confirm fingerprint, enter facility Wi-Fi name and password
     C->>D: Send credentials (encrypted in the browser)
     D->>D: Join the real facility network
 ```
@@ -29,23 +30,28 @@ Full detail, including the two independent encryption layers behind
 "encrypted in the browser," is in `docs/ARCHITECTURE.md` section 3.
 In words:
 
-1. The device generates a fresh keypair and a random one-time password,
-   then starts a temporary Wi-Fi access point of its own
-   (`Teton-Setup-<id>`).
+1. A technician holds the device's setup button (a physical button, or
+   `F12` on a keyboard for now, see `docs/ARCHITECTURE.md` section 6)
+   for 3-6 seconds. The device generates a fresh keypair and a random
+   one-time password, then starts a temporary Wi-Fi access point of its
+   own (`Teton-Setup-<id>`). This hold is what proves a technician is
+   physically at the device: nothing else can bring the setup AP up.
 2. The technician scans the device's QR code. On a real phone this joins
    the access point directly (a standard `WIFI:` QR code, no app
    needed) and, best effort, pops up a "Sign in to network" page by
    itself, the same mechanism hotel/airport Wi-Fi portals use. If that
    pop-up does not appear, the printed network name/password and URL
    below the QR code still work by hand, exactly as before this existed.
-   Either way, the technician confirms the short code shown matches the
-   one on the device's screen before going further.
-3. The technician types the facility's Wi-Fi name and password, plus the
-   one-time setup PIN also shown on the device's screen, into that page.
-   Everything is encrypted in the browser (X25519 + AES-256-GCM) before
-   being sent; the PIN itself travels inside that same encrypted request,
-   it is just never fetched from any API the way the fingerprint is (see
-   `docs/ARCHITECTURE.md` for what that buys and what it does not).
+   Either way, the technician confirms the fingerprint shown matches the
+   one on the device's screen before going further. This fingerprint
+   check is what defeats a rogue device impersonating the real one; see
+   `docs/ARCHITECTURE.md` section 3.
+3. The technician types the facility's Wi-Fi name and password into that
+   page. Everything is encrypted in the browser (X25519 + AES-256-GCM)
+   before being sent. There is no PIN: the button hold in step 1 already
+   proved physical presence, so a second proof of it would be redundant
+   (see `docs/ARCHITECTURE.md` section 6 for why an earlier version of
+   this design had one).
 4. The device decrypts it, tears down its temporary access point, and
    joins the real network with the credentials it just received.
 
@@ -55,6 +61,10 @@ In words:
 device/              Runs on the Teton Device. Flask/HTTPS server,
                       captive-portal HTTP listener, crypto, QR code, and
                       the nmcli/hostapd wrapper.
+device/button_listener.py
+                      The always-on watcher systemd runs: holding the
+                      setup button 3-6s opens the AP, 6+ seconds does a
+                      factory reset. See docs/BUTTON_TESTING.md.
 configurator_web/    The browser-based configurator (served by the
                       device itself, no install needed on the phone).
 configurator_cli/    A command-line configurator, for a second laptop
@@ -69,6 +79,9 @@ scripts/node_configurator_sim.js
 tests/                pytest suite: crypto roundtrip, tamper detection,
                       and the full session state machine.
 docs/ARCHITECTURE.md  Design rationale, threat model, scaling notes.
+docs/BUTTON_TESTING.md
+                      How to build, install, and exercise the button
+                      flow (3-6s open, 6+s factory reset) yourself.
 docs/DEVELOPMENT_LOG.md
                       Chronological log of real bugs found building and
                       testing this, mostly on real hardware: how each
@@ -178,37 +191,41 @@ nmcli device status
 # look for a line with TYPE "wifi", note the DEVICE column, e.g. wlan0
 ```
 
-### Run the device
+### Run the device (manual, demo/dev only)
 
 ```bash
 cd device
 sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<your-wifi-interface> python3 app.py
 ```
 
-The terminal prints a QR code and the same information as text: the
-temporary network name, its one-time password, the URL to open, the
-fingerprint to check, and the one-time PIN. On a headless device
-without a screen, this same text output is what a technician would
-read from a connected serial or HDMI console. SSH only works here if
-the device already has some other network path up, independent of the
-Wi-Fi being provisioned, such as a wired management port, since a
-Wi-Fi-only device has no network to SSH into until this same process
-finishes, so it is not a general fallback the way a physically
-connected console is. A printed label is **not** a substitute for this
-today: both the fingerprint and the PIN are generated fresh every
-session, so neither can be fixed on a label the way a device's serial
-number can. Making a label-only, console-free device work would need a
-design change, not just a workflow change; see `docs/ARCHITECTURE.md`
-section 6, item 6 for what that would actually take and why the
-fingerprint and the PIN need different fixes.
+This starts the setup AP immediately, with no button hold required.
+That is fine for local testing, but it skips the one check that proves
+a technician is physically at the device, so **this is not how a real
+device should run**; use the systemd/`.deb` path below for that. The
+terminal prints a QR code and the same information as text: the
+temporary network name, its one-time password, the URL to open, and
+the fingerprint to check. On a headless device without a screen, this
+same text output is what a technician would read from a connected
+serial or HDMI console. SSH only works here if the device already has
+some other network path up, independent of the Wi-Fi being
+provisioned, such as a wired management port, since a Wi-Fi-only
+device has no network to SSH into until this same process finishes, so
+it is not a general fallback the way a physically connected console
+is. A printed label is **not** a substitute for the fingerprint today:
+it is generated fresh every session, so it cannot be fixed on a label
+the way a device's serial number can. Making a label-only,
+console-free device work would need a design change, not just a
+workflow change; see `docs/ARCHITECTURE.md` section 6, item 6 for what
+that would actually take.
 
-### Installing as a systemd service (optional, recommended for a real device)
+### Installing as a systemd service (the real-hardware path)
 
-Running `python3 app.py` by hand in a terminal means the provisioning
-flow stops the moment that terminal closes or the process crashes, with
-nobody necessarily around to notice or restart it. `systemd/teton-provisioning.service`
-wraps it as a proper service that starts on boot and restarts itself on
-a crash:
+Running `python3 app.py` by hand in a terminal, as above, has no button
+gate and stops the moment that terminal closes or the process crashes,
+with nobody necessarily around to notice or restart it.
+`systemd/teton-provisioning.service` instead runs `device/button_listener.py`,
+an always-on watcher that starts the AP only once a technician holds
+the setup button, and restarts itself on a crash:
 
 ```bash
 sudo cp systemd/teton-provisioning.service /etc/systemd/system/
@@ -250,17 +267,18 @@ This replaces the manual `sudo TETON_SIMULATE=0 ... python3 app.py` step
 above; the two are not meant to run at the same time (they would fight
 over the same ports and the same AP connection name).
 
-**The service only starts when the device actually needs provisioning.**
-A device that already joined a network has nothing to gain from the
-setup AP coming back on every later boot, in the way of its normal
-operation, and offering it as an attack surface. The unit file's
-`ConditionPathExists=!/var/lib/teton-provisioning/provisioned` makes
-`systemctl start` (and boot) a no-op once that marker file exists;
-`systemctl status` will show `inactive (dead)` with `ConditionResult=no`
-rather than a failure. `device/provisioning_session.py` writes that
-marker the moment a join actually succeeds, so a freshly-flashed device
-(no marker yet) boots straight into setup mode, and a previously
-provisioned one does not.
+**The setup AP only opens when the device actually needs provisioning.**
+This service itself always runs, on every boot, provisioned or not: it
+is the button watcher, and it has to stay up to see a factory-reset
+button press on an already-provisioned device. The gate instead sits
+in `device/button_listener.py`'s `_is_provisioned()` check: a 3-6s
+button hold is ignored on a device that already joined a network
+(`journalctl` shows "Device is already provisioned, ignoring open-AP
+press"), while a 6+ second hold always factory-resets regardless.
+`device/provisioning_session.py` writes the provisioned marker the
+moment a join actually succeeds, so a freshly-flashed device (no
+marker yet) opens the setup AP on its first button hold, and a
+previously provisioned one needs a factory reset first.
 
 To put a device back into setup mode (a factory reset, or a technician
 reusing a demo unit):
@@ -272,10 +290,13 @@ sudo ./scripts/factory_reset.sh
 This removes the marker, deletes the saved facility-network connection
 profile and the setup-AP connection profile (in case a previous run was
 killed before anyone submitted credentials), and restarts the service
-immediately rather than waiting for the next reboot. See
-`docs/ARCHITECTURE.md` section 6 for how this maps to a real physical
-reset button. This script needs no `.deb`/systemd install to be useful,
-see "Returning the machine to how it was" below.
+immediately rather than waiting for the next reboot. This script needs
+no `.deb`/systemd install to be useful, see "Returning the machine to
+how it was" below.
+
+If the service is installed and running, holding the setup button for
+6+ seconds does the same thing on real hardware: no script needed, see
+`docs/BUTTON_TESTING.md`.
 
 **Uninstalling the service.** This install touches only three places on
 the system, so removing it is the reverse of the three `cp` steps above:
@@ -293,9 +314,10 @@ connection profiles the running service created, run
 `sudo ./scripts/factory_reset.sh` as well (order does not matter) if you
 also want those gone, see "Returning the machine to how it was" below.
 
-The service is entirely optional either way: nothing else in this repo
-assumes it is installed, and `python3 app.py` (see above) always works
-on its own, with or without it.
+Nothing else in this repo assumes the service is installed: `python3
+app.py` (see above) still works standalone for local testing. But it
+skips the button gate entirely, so it is not a substitute for the
+service on a real device.
 
 **Or, as a single reversible package instead of hand-copying files.**
 `scripts/build_deb.sh` builds a `.deb` with `dpkg-deb`, which ships with
@@ -322,19 +344,21 @@ instructions as before.
 
 `postinst` also enables and starts the service itself, right after
 installing, so `sudo apt install ./teton-provisioning_1.0.0_all.deb` is
-the last command a technician has to type. Watch the pairing QR code
-and PIN appear with:
+the last command a technician has to type. The service itself starts
+immediately and just watches for the button; hold it for 3-6 seconds
+to see the pairing QR code and fingerprint appear:
 
 ```bash
 sudo journalctl -u teton-provisioning.service -f
 ```
 
 This is safe to do on every install, including a reinstall of an
-already-provisioned device: the unit's own `ConditionPathExists=` makes
-starting it a silent no-op skip in that case, same as on a normal boot.
-If the Wi-Fi interface could not be auto-detected, the service still
-gets enabled, it just fails to start until you edit the env file
-yourself, visible in `sudo journalctl -u teton-provisioning.service`.
+already-provisioned device: holding the button for 3-6s is a silent
+no-op in that case (see "The setup AP only opens when the device
+actually needs provisioning" above). If the Wi-Fi interface could not
+be auto-detected, the service still gets enabled, it just fails to
+open the AP until you edit the env file yourself, visible in `sudo
+journalctl -u teton-provisioning.service`.
 
 Removing it is a single command, and a plain `remove` keeps your
 edited `/etc/teton-provisioning.env`; only `purge` deletes it along
@@ -353,18 +377,17 @@ same code, pick whichever you prefer.
 
 **With a phone:** scan the QR code. It should join the network and, best
 effort, open a "Sign in to network" page on its own within a few
-seconds; this has been verified at the server/protocol level (DNS
-hijack, redirect/response behavior for each OS's probe) but not yet
-against a real phone's captive-portal UI, see `docs/ARCHITECTURE.md`'s
-captive-portal section for the per-OS caveats and what is and is not
-confirmed. If the pop-up does not appear, manually join the printed
-network name/password and open the printed URL instead. Either way,
-confirm the fingerprint shown matches the one printed on the device,
-then enter your real Wi-Fi name and password along with the one-time
-setup PIN also printed on the device (not the AP password, a separate
-code). The PIN is what actually gates the device's `/api/provision`
-endpoint: unlike the fingerprint, it is never handed out by any API
-call, only shown on the device itself.
+seconds; this is confirmed working on iPhone (see "Evidence of a
+successful run" below), not yet confirmed on Android, see
+`docs/ARCHITECTURE.md`'s captive-portal section for the per-OS caveats.
+If the pop-up does not appear, manually join the printed network
+name/password and open the printed URL instead. Either way, confirm
+the fingerprint shown matches the one printed on the device before
+going further: this is the check that defeats a rogue device
+impersonating the real one, see `docs/ARCHITECTURE.md` section 3. Then
+enter your real Wi-Fi name and password. There is no PIN: holding the
+button to open the setup AP already proved you are physically at the
+device.
 
 Set `TETON_CAPTIVE_PORT=0` to disable the automatic pop-up entirely and
 always fall back to the manual steps (for example on a machine that
@@ -381,9 +404,9 @@ python3 configurator_cli.py \
   --url https://192.168.4.1:8443 \
   --ssid "YourRealWifiName" \
   --insecure
-# it will prompt for the Wi-Fi password (without echoing it), the
-# fingerprint confirmation, and the one-time setup PIN shown on the
-# device screen (--pin skips that last prompt if you already have it)
+# it will prompt for the Wi-Fi password (without echoing it) and the
+# fingerprint confirmation. --yes skips the fingerprint prompt for
+# scripted/CI runs where there is no technician to confirm it.
 ```
 
 (`--insecure` skips verifying the device's self-signed TLS certificate,
@@ -446,7 +469,9 @@ a laptop running Ubuntu 26.04 LTS as the Teton Device, an iPhone as the
 configurator, joining a real home Wi-Fi network.
 
 `evidence/real-hardware-join-20261213-1057.log` is the device's own
-terminal output from that run. The relevant lines:
+terminal output from that run, from before the PIN was removed (see
+"How it works, in short" above and `docs/DEVELOPMENT_LOG.md` for that
+change). The relevant lines:
 
 ```
 ...PIN accepted, decrypting submitted credentials
@@ -456,6 +481,10 @@ terminal output from that run. The relevant lines:
 ...Connected to target network, ip=192.168.1.27
 ...Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
 ```
+
+`evidence/real-hardware-button-flow-20261214.md` covers the current,
+button-based flow on the same hardware, including the fingerprint
+display and the physical-presence gate replacing the PIN above.
 
 That same log also shows a real nmcli timing failure on the first
 attempt (`Secrets were required, but not provided`, see
@@ -517,12 +546,12 @@ rest of the suite.
   fingerprint check instead). Proceed past the warning, then check the
   fingerprint shown on the page against the one printed on the device.
 - **"Could not connect with the details provided"** after submitting:
-  double-check the facility Wi-Fi name, password, and PIN. The message
-  is deliberately generic and does not say which of the three was
-  wrong, since `GET /api/status` has no PIN gating of its own and
-  naming the real network there would hand it out to anyone who can
-  reach the device's setup AP, not just the technician who submitted
-  the form. The device's own terminal/log output (`journalctl -u
+  double-check the facility Wi-Fi name and password. The message is
+  deliberately generic and does not say which of the two was wrong,
+  since `GET /api/status` has no gating of its own and naming the real
+  network there would hand it out to anyone who can reach the device's
+  setup AP, not just the technician who submitted the form. The
+  device's own terminal/log output (`journalctl -u
   teton-provisioning.service -f`) has the specific `nmcli` failure
   reason if you need to narrow it down.
 - **QR code joins Wi-Fi but no pop-up appears**: this is expected on some
@@ -533,16 +562,10 @@ rest of the suite.
   needs root to bind port 80, same as `nmcli`. Either run the whole
   process with `sudo` (as shown above) or set `TETON_CAPTIVE_PORT=0` to
   disable it and rely on the manual fallback only.
-- **"Incorrect PIN"**: re-read the PIN printed on the device's own
-  screen/terminal, not the AP password (they are two different values
-  shown next to each other). The PIN never appears anywhere an API call
-  could leak it, so there is no way to recover it except reading it off
-  the device again; if you have lost track of it, restart the
-  provisioning session to get a fresh one printed.
 - **"Too many attempts from this address. Wait a few minutes and try
   again."**: `/api/provision` rate-limits by source IP
   (`TETON_PROVISION_RATE_LIMIT_MAX`, default 5 attempts per
   `TETON_PROVISION_RATE_LIMIT_WINDOW_S`, default 300 seconds). This is
-  expected after a handful of mistyped PINs or passwords while testing,
-  not a bug; wait for the window to pass, or restart the device's
-  service to reset it.
+  expected after a handful of mistyped passwords while testing, not a
+  bug; wait for the window to pass, or restart the device's service to
+  reset it.

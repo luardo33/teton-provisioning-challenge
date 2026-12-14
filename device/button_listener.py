@@ -1,28 +1,24 @@
 """
 button_listener.py
 
-Development-only stand-in for a physical GPIO push button, using a held
-keyboard key read through the kernel's raw input layer (evdev), since
-the laptop this runs on for testing has no GPIO header to wire a real
-button to. THIS IS NOT PART OF THE SUBMISSION: the PIN-based flow on
-master is what ships and what was validated on real hardware (see
-README.md and evidence/). This module exists on its own branch to
-prove out the button-instead-of-PIN design documented as future work
-in docs/ARCHITECTURE.md section 6. On this branch, the PIN credential
-check has now actually been removed from app.py/provisioning_session.py
-(see docs/DEVELOPMENT_LOG.md): the button's own physical-presence
-guarantee replaces it here, not just in theory. Whether that is ever
-worth merging into what ships on master is still undecided; this
-branch exists to validate the idea on real hardware first.
+Stand-in for a physical GPIO push button, using a held keyboard key
+read through the kernel's raw input layer (evdev), since the laptop
+this runs on for testing has no GPIO header to wire a real button to.
+A real GPIO button has still not been tried, only this keyboard
+stand-in. This is what `master` now ships: the earlier PIN-based flow
+has been removed from app.py/provisioning_session.py (see
+docs/DEVELOPMENT_LOG.md) in favor of the button's own
+physical-presence guarantee, validated on real hardware, see README.md
+and evidence/.
 
-This module is now also the device's one always-on entry point
-(systemd/teton-provisioning.service's ExecStart, this branch), not a
-second process alongside app.py: Orchestrator below calls
-app.start_attempt() in-process to actually bring the AP up, instead of
-shelling out to systemctl against a separately-running app.py. An
-earlier version of this ran as two separate systemd units coordinating
-over systemctl calls and a SIGUSR1 signal; see docs/DEVELOPMENT_LOG.md
-for why that was dropped in favor of this.
+This module is also the device's one always-on entry point
+(systemd/teton-provisioning.service's ExecStart), not a second process
+alongside app.py: Orchestrator below calls app.start_attempt()
+in-process to actually bring the AP up, instead of shelling out to
+systemctl against a separately-running app.py. An earlier version of
+this ran as two separate systemd units coordinating over systemctl
+calls and a SIGUSR1 signal; see docs/DEVELOPMENT_LOG.md for why that
+was dropped in favor of this.
 
 Design, matching docs/ARCHITECTURE.md section 6/7/8:
   - Hold 3-6 seconds: bring the setup AP up if no attempt is already
@@ -181,14 +177,13 @@ def _is_provisioned() -> bool:
     (_start_attempt above).
 
     This is what open_ap() below checks before starting a new
-    attempt on an already-provisioned device. On master (the
-    PIN-based submission that ships), the equivalent guarantee comes
-    from systemd/teton-provisioning.service's boot-time
-    ConditionPathExists=, which never even starts the service once
-    this marker exists. This branch's service is always on, to watch
-    the button, so there is no boot-time gate to rely on; this check
-    is what replaces it, enforced per button press instead of per
-    boot. See docs/DEVELOPMENT_LOG.md for the gap this closes: an
+    attempt on an already-provisioned device. An earlier design had
+    the equivalent guarantee come from systemd/teton-provisioning.service's
+    boot-time ConditionPathExists=, which never even started the
+    service once this marker existed. This service is always on, to
+    watch the button, so there is no boot-time gate to rely on; this
+    check is what replaces it, enforced per button press instead of
+    per boot. See docs/DEVELOPMENT_LOG.md for the gap this closes: an
     earlier version of this method started a fresh attempt on any
     3-6s press regardless of provisioned state, which let anyone who
     could touch the button pull an already-working device back into
@@ -362,8 +357,8 @@ def run(
         )
 
     logger.info(
-        "Listening for a held F12 on %s (%s) — development-only button prototype, "
-        "see docs/ARCHITECTURE.md section 6, not part of the submission",
+        "Listening for a held F12 on %s (%s) — a keyboard stand-in for a real "
+        "GPIO button, see docs/ARCHITECTURE.md section 6",
         device.path,
         device.name,
     )

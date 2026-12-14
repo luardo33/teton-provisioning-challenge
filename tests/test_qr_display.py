@@ -45,11 +45,11 @@ def test_to_json_is_unchanged_for_reference_but_no_longer_what_the_qr_encodes():
 
 
 def test_pairing_info_has_no_pin_field():
-    """Regression test for feature/button-instead-of-pin: PairingInfo
-    used to carry a pin field (and this module's own _box'd pin_box in
-    the banner), removed once the button's own physical-presence
-    guarantee made it redundant (see device/provisioning_session.py).
-    This guards against it quietly coming back."""
+    """Regression test for the PIN removal: PairingInfo used to carry a
+    pin field (and this module's own _box'd pin_box in the banner),
+    removed once the button's own physical-presence guarantee made it
+    redundant (see device/provisioning_session.py). This guards
+    against it quietly coming back."""
     pairing = _pairing()
     assert not hasattr(pairing, "pin")
     assert "pin" not in {f.name for f in dataclasses.fields(pairing)}

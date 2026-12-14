@@ -101,9 +101,8 @@ DNSMASQ_HIJACK_FILE = "90-teton-captive-portal.conf"
 # it closes the "which of two connected phones does this attempt's
 # credentials apply to" ambiguity by making sure there is never more
 # than one actual candidate on the AP at all, regardless of whatever
-# else (a PIN on master, physical button access on
-# feature/button-instead-of-pin) is also checked before credentials
-# are accepted. See docs/ARCHITECTURE.md.
+# else (physical button access) is also checked before credentials are
+# accepted. See docs/ARCHITECTURE.md.
 DHCP_SINGLE_CLIENT_FILE = "10-teton-single-client.conf"
 
 # NetworkManager's shared-mode dnsmasq helper persists its DHCP lease

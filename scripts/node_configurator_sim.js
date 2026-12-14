@@ -6,10 +6,9 @@
 //
 // Usage: node node_configurator_sim.js <base_url> <ssid> <password>
 //
-// No PIN here: this script talks to the feature/button-instead-of-pin
-// branch's device/app.py, which dropped the PIN requirement (see that
-// file and device/provisioning_session.py). master's PIN-based
-// submission is unaffected; this script ships only on this branch.
+// No PIN here: this script talks to device/app.py, which dropped the
+// PIN requirement in favor of the physical button hold (see that file
+// and device/provisioning_session.py).
 
 const fs = require("fs");
 const path = require("path");
