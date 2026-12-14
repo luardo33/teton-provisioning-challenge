@@ -387,18 +387,26 @@ def _exit_after_ap_window_expires(
     reset_event: threading.Event,
     poll_interval_s: float = 0.2,
 ) -> None:
-    """Closes the setup AP (shuts both servers down, the same way a
-    successful join does) if nobody provisions within window_s of this
-    being called. Exists so the button-instead-of-PIN prototype's
-    "open the AP" action (device/button_listener.py, not part of this
-    submission) opens a bounded window, not a standing one; see
-    AP_WINDOW_S above and docs/ARCHITECTURE.md section 6/7.
+    """Closes the setup AP, both the HTTP/HTTPS servers behind it and
+    the actual NetworkManager access point itself
+    (session.close_ap()), if nobody provisions within window_s of
+    this being called. Exists so the button-instead-of-PIN
+    prototype's "open the AP" action (device/button_listener.py, not
+    part of this submission) opens a bounded window, not a standing
+    one; see AP_WINDOW_S above and docs/ARCHITECTURE.md section 6/7.
 
-    reset_event lets something outside this thread (run()'s SIGUSR1
-    handler, which the button's "pressed again while the AP is
-    already up" case sends) restart the window from the moment of the
-    signal rather than from whenever this thread next happens to wake
-    up. Polling at poll_interval_s, instead of one long wait(), is what
+    Closing session.close_ap() here, not just the servers, is a fix,
+    not the original behavior: an earlier version only shut the
+    servers down, which left the actual Wi-Fi hotspot broadcasting
+    and joinable, with nothing listening behind it, until the next
+    button press replaced it. See docs/DEVELOPMENT_LOG.md.
+
+    reset_event lets something outside this thread
+    (button_listener.py's Orchestrator, via the Attempt handle's
+    extend_window(), on the button's "pressed again while the AP is
+    already up" case) restart the window from the moment of that call
+    rather than from whenever this thread next happens to wake up.
+    Polling at poll_interval_s, instead of one long wait(), is what
     makes that responsive without needing to interrupt a blocking
     wait() already in progress.
 
@@ -420,6 +428,7 @@ def _exit_after_ap_window_expires(
             reset_event.clear()
             deadline = time.monotonic() + window_s
     logger.info("No successful join within %.0fs, closing the setup AP", window_s)
+    session.close_ap()
     if captive_server is not None:
         captive_server.shutdown()
     main_server.shutdown()

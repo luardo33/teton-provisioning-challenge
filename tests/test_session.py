@@ -616,3 +616,50 @@ def test_factory_reset_marker_removal_failure_is_logged_not_raised(tmp_path, mon
         with caplog.at_level("WARNING", logger="teton.session"):
             session.factory_reset()  # must not raise
     assert "could not remove provisioned marker" in caplog.text
+
+
+# -- close_ap(): tears the setup AP down when nobody ever submits
+# credentials before its open window runs out (app.py's
+# _exit_after_ap_window_expires, feature/button-instead-of-pin
+# branch), as opposed to factory_reset() above, which additionally
+# clears the provisioned marker and is used for a device that already
+# has (or had) real credentials.
+
+
+def test_close_ap_stops_the_access_point(monkeypatch):
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    calls = []
+    monkeypatch.setattr(session._nm, "stop_access_point", lambda: calls.append("stop"))
+
+    session.close_ap()
+
+    assert calls == ["stop"]
+
+
+def test_close_ap_disables_captive_dns_and_the_single_client_limit(monkeypatch):
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    calls = []
+    monkeypatch.setattr(session._nm, "disable_captive_dns", lambda: calls.append("disable_dns"))
+    monkeypatch.setattr(
+        session._nm, "remove_single_client_limit", lambda interface: calls.append(f"remove_limit:{interface}")
+    )
+
+    session.close_ap()
+
+    assert calls == ["disable_dns", "remove_limit:wlan0"]
+
+
+def test_close_ap_resets_state_to_idle():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    session.start()
+    assert session.state == State.WAITING_FOR_CREDENTIALS
+
+    session.close_ap()
+
+    assert session.state == State.IDLE
+
+
+def test_close_ap_does_not_raise_if_the_ap_was_never_started():
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+
+    session.close_ap()  # must not raise, same best-effort nmcli calls factory_reset() relies on

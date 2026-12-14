@@ -205,6 +205,24 @@ class ProvisioningSession:
         logger.info("Session %s ready, waiting for configurator", self.device_id)
         return pairing
 
+    def close_ap(self) -> None:
+        """Tears the setup AP down without ever having joined a target
+        network: the same NetworkManager cleanup _connect_in_background
+        does right before attempting a join (stop_access_point,
+        disable_captive_dns, remove_single_client_limit), just without
+        the join itself. Used when nobody ever submits credentials
+        before the AP's open window runs out (see app.py's
+        _exit_after_ap_window_expires, feature/button-instead-of-pin
+        branch), so the device is not left broadcasting a joinable,
+        password-protected network with nothing listening behind it.
+        Every one of these NetworkManager calls is already
+        best-effort, so this is safe to call even if start() was never
+        called or the AP was already brought down some other way."""
+        self._nm.stop_access_point()
+        self._nm.disable_captive_dns()
+        self._nm.remove_single_client_limit(self.interface)
+        self.state = State.IDLE
+
     def pairing_response(self) -> dict:
         """What GET /pair returns: just our public key material, no secrets."""
         return {

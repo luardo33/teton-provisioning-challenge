@@ -331,6 +331,22 @@ def test_ap_window_closes_the_servers_if_nobody_provisions_in_time():
     assert not captive_thread.is_alive()
 
 
+def test_ap_window_closes_the_actual_access_point_too_not_just_the_servers(monkeypatch):
+    """Fix, not the original behavior: an earlier version only shut the
+    HTTP/HTTPS servers down on timeout, leaving the real Wi-Fi hotspot
+    broadcasting and joinable with nothing listening behind it. See
+    docs/DEVELOPMENT_LOG.md."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, _ = _make_test_server()
+    captive_server, _ = _make_test_server()
+    close_ap_calls = []
+    monkeypatch.setattr(session, "close_ap", lambda: close_ap_calls.append(1))
+
+    app_module._exit_after_ap_window_expires(session, main_server, captive_server, 0.1, threading.Event())
+
+    assert close_ap_calls == [1]
+
+
 def test_ap_window_does_not_close_the_servers_once_already_connected():
     """If session.connected_event is already set by the time this runs
     (a real join landed first), it must return immediately and leave
@@ -345,6 +361,27 @@ def test_ap_window_does_not_close_the_servers_once_already_connected():
     time.sleep(0.3)  # long enough that a bug here would have closed them by now
     assert main_thread.is_alive()
     assert captive_thread.is_alive()
+
+    main_server.shutdown()
+    captive_server.shutdown()
+    main_thread.join(timeout=5)
+    captive_thread.join(timeout=5)
+
+
+def test_ap_window_does_not_close_the_access_point_once_already_connected(monkeypatch):
+    """Same as above, for the access point itself: a real join landed
+    first, so close_ap() must not run; _exit_after_success and the
+    join itself own tearing the AP down on that path."""
+    session = ProvisioningSession(interface="wlan0", simulate=True)
+    main_server, main_thread = _make_test_server()
+    captive_server, captive_thread = _make_test_server()
+    session.connected_event.set()
+    close_ap_calls = []
+    monkeypatch.setattr(session, "close_ap", lambda: close_ap_calls.append(1))
+
+    app_module._exit_after_ap_window_expires(session, main_server, captive_server, 0.1, threading.Event())
+
+    assert close_ap_calls == []
 
     main_server.shutdown()
     captive_server.shutdown()
