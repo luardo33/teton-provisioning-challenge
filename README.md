@@ -61,7 +61,7 @@ flowchart LR
 | `docs/ARCHITECTURE.md` | Design rationale, threat model, scaling notes |
 | `docs/DESIGN_DISCUSSION.md` | Further discussion not asked for by the brief |
 | `docs/CONFIGURATION_GUIDE.md` | Build, install, and step-by-step technician guide with screenshots. Also served live at `GET /help` |
-| `evidence/` | Saved transcripts, plus the real-hardware logs in "Evidence of a successful run" below |
+| `evidence/` | Where `demo.sh` saves its transcripts at runtime (not checked into the repo) |
 
 ## Quick start: simulated demo (no Wi-Fi hardware needed)
 
@@ -186,36 +186,57 @@ sudo apt remove -y nodejs npm
 
 ## Evidence of a successful run
 
-`evidence/real-hardware-deb-systemd-join-20261214-0817.log` — full
-`.deb`/systemd install, `postinst` auto-detecting the Wi-Fi interface,
-in order:
+From a real `.deb`/systemd install on the test laptop, `postinst`
+auto-detecting the Wi-Fi interface. Journal lines, in order:
 
+**1. Button held 3-6s, AP opens:**
 ```
 Starting temporary AP ssid=Teton-Setup-589b6769 on interface=wlo1
+Setup AP limited to a single connected device (dhcp-lease-max=1)
+```
+
+**2. Phone joins, captive portal pops up, pairs:**
+```
+Apple captive-portal probe received, serving the landing page directly
+GET /hotspot-detect.html HTTP/1.1" 200
+GET /api/pair HTTP/1.1" 200
+```
+
+**3. Credentials submitted, device joins the facility network:**
+```
 Credentials received for target ssid=Bunkeren
+POST /api/provision HTTP/1.1" 200
 Joining target network on interface=wlo1
 Connected to target network, ip=192.168.1.27
+```
+
+**4. Marker written, clean shutdown:**
+```
 Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
 Provisioning succeeded, exiting in 5s so the last status poll can land
 teton-provisioning.service: Deactivated successfully.
 ```
 
-- The first join attempt in that same log failed with `nmcli`'s
-  "Secrets were required, but not provided" (`CLAUDE.md`'s "Known
-  gaps") — the automatic retry produced the sequence above, left in as
-  a real example of the failure path working as designed.
+**5. Already-provisioned device, 3-6s press is a no-op:**
+```
+Button held 3-6s: open-AP action triggered
+Device is already provisioned, ignoring open-AP press. Factory reset (6+s) first to reconfigure.
+```
 
-Other evidence:
+**6. Factory reset (6+s), device back to unprovisioned:**
+```
+factory-reset action triggered
+removed saved connection profiles, device is back in setup mode
+Factory reset done.
+```
 
-- `evidence/real-hardware-join-20261213-1057.log` — the first real
-  join, before the PIN was replaced by the button.
-- `evidence/real-hardware-button-flow-20261214.md` — button/fingerprint
-  flow: physical-presence gate, device auto-detection, AP-window
-  timing fix.
-- A full clean-room dress rehearsal (reboot, clone, build, button
-  flow) completed end to end.
-- `evidence/demo-run-*.log` — simulated-demo runs, same protocol, no
-  real Wi-Fi hardware needed.
+Also confirmed: the first join attempt sometimes fails with `nmcli`'s
+ambiguous "Secrets were required, but not provided" (`CLAUDE.md`'s
+"Known gaps") — the device's 5s-backoff retry is what produces step 3
+above. A full clean-room dress rehearsal (reboot, clone, build, button
+flow) completed end to end, and the simulated demo (`scripts/demo.sh`)
+runs the same protocol with no Wi-Fi hardware, saving its own
+transcript to `evidence/` each run.
 
 ## Running the tests
 
