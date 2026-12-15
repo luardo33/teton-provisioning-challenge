@@ -1,5 +1,40 @@
 # Architecture
 
+Three things the brief asks for directly: which channel credentials
+travel over (section 2), how they're protected once they do (section
+3), and what changes at 200 devices (section 6). Section 4 is the
+state machine behind section 3, section 5 says what's actually been
+run on real hardware versus simulated, and section 7 is a validation
+gap found along the way. `docs/FUTURE_WORK.md` picks up everything
+past the brief's three questions.
+
+## At a glance
+
+- **The pitch:** a phone and a button provision a screenless-adjacent
+  device onto the real Wi-Fi network — no app to install, no PIN, and
+  credentials are encrypted a second time independent of WPA2.
+- **Channel (section 2):** a temporary SoftAP on the device itself,
+  chosen over BLE/DPP/wired for build risk within the time available,
+  and because joining Wi-Fi from a phone needs no install.
+- **Protection (section 3):** WPA2 covers the radio link; a second,
+  independent layer — X25519 + HKDF-SHA256 + AES-256-GCM, fresh per
+  session — covers the credentials payload itself, so defeating WPA2
+  alone still isn't enough to read them.
+- **Presence, not a PIN (sections 3-4):** a 3-6s button hold proves
+  someone is touching the device right now. A PIN shown on the same
+  screen as the AP password would only be a second thing to read off
+  that screen, not a different kind of proof.
+- **Three gaps, honestly open, roughly in the order they come up:**
+  1. the button proves presence, not that the specific sender of the
+     credentials is that same person, once the AP is open (section 3);
+  2. the AP window and the retry logic don't coordinate — confirmed on
+     real hardware (section 4);
+  3. scaling to 200 devices is analysis here, not a built system —
+     what's real and what's still a sketch (section 6).
+- **Not attempted, and said so rather than skipped quietly:**
+  per-device factory identity, a secure element, EAP-TLS/RADIUS,
+  secure boot — all in `docs/FUTURE_WORK.md`.
+
 ## 1. The problem, restated
 
 A Teton Device ships with no Wi-Fi credentials. A technician who may
@@ -36,6 +71,10 @@ sending; the device decrypts and joins.
   (`iw list` → `Supported interface modes` should include `AP`).
 
 ## 3. How credentials are protected in transit
+
+WPA2 on the setup AP protects the radio link; everything below is a
+second, independent layer on top of it, so the credentials stay
+unreadable even to someone who defeats WPA2 itself.
 
 ```mermaid
 sequenceDiagram
@@ -164,6 +203,9 @@ protocol change; same future-work category as the factory-secret
 approach.
 
 ## 4. State machine
+
+`provisioning_session.py` runs the session itself through these
+states, independent of Flask or NetworkManager:
 
 ```mermaid
 stateDiagram-v2
