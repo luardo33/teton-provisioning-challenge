@@ -71,17 +71,17 @@ device's screen) is the actual trust anchor — one glance and one tap,
 judged an acceptable cost for a device handled by a trusted technician
 on-site, not deployed over an open network.
 
-**A residual risk, found and fixed:** the final join step used to run
-`nmcli device wifi connect ... password ...`, briefly exposing the
-password as a process argument (visible via `/proc/<pid>/cmdline` to
-local root, not a remote attacker). Fix: `network_manager.py`'s
-`connect_to_network()` now writes a NetworkManager connection profile
+**Password handling on join:** `network_manager.py`'s
+`connect_to_network()` writes a NetworkManager connection profile
 directly to `/etc/NetworkManager/system-connections/` as a `0600`
-keyfile (`_write_target_connection_profile`) and only runs `nmcli
-connection up`, which never puts the password on the command line.
-The setup AP's own one-time password still passes through nmcli as an
-argument, left as is: random, single-session, expires in minutes — a
-materially smaller risk than a standing facility password.
+keyfile (`_write_target_connection_profile`) and runs `nmcli
+connection up`, which never puts the facility password on the command
+line — unlike `nmcli device wifi connect ... password ...`, which
+would expose it as a process argument, visible via `/proc/<pid>/cmdline`
+to local root (not a remote attacker). The setup AP's own one-time
+password still passes through nmcli as an argument: random,
+single-session, expires in minutes — a materially smaller risk than a
+standing facility password, so left as is.
 
 ### Captive portal: convenience, not a new trust anchor
 
@@ -107,21 +107,19 @@ mechanism hotel/airport Wi-Fi uses):
 **Confirmed on real hardware** (Ubuntu 26.04 LTS laptop, iPhone,
 Samsung Galaxy S8):
 
-- DNS hijack initially failed: the file was correct, but the SIGHUP
-  used to make dnsmasq reread it did nothing. Fixed
-  (`prestage_captive_dns`/`enable_captive_dns`/`_restart_dnsmasq`) by
-  writing the file before dnsmasq exists in the common case, and
-  bouncing the AP connection only when the gateway IP differs from the
-  guess. `dig @<ap-ip> captive.apple.com` now resolves correctly.
-- Port 80 and the per-OS probe responses confirmed at the protocol
-  level (`curl`, headless-browser screenshot).
-- **iPhone**: pop-up fired, full provisioning completed end to end.
-- **Galaxy S8**: pop-up never triggered; the manual fallback (join the
-  printed network, open the printed URL) completed provisioning
+- The DNS hijack and captive-portal probe responses work end to end:
+  `prestage_captive_dns`/`enable_captive_dns` write the hijack record
+  before dnsmasq starts, and `_restart_dnsmasq` only bounces the AP
+  connection when the gateway IP differs from the one assumed —
+  `dig @<ap-ip> captive.apple.com` resolves correctly. Port 80 and the
+  per-OS probe responses are confirmed at the protocol level (`curl`,
+  headless-browser screenshot).
+- **iPhone**: pop-up fires, full provisioning completes end to end.
+- **Galaxy S8**: pop-up doesn't trigger; the manual fallback (join the
+  printed network, open the printed URL) completes provisioning
   instead. Apple's developer forums note the Camera-QR join path is
   less likely to trigger Captive Network Assistant than picking the
-  SSID by hand — plausible explanation, not confirmed the way the
-  iOS behavior is, which is why the manual fallback is kept.
+  SSID by hand, which is why the manual fallback is kept regardless.
 
 ### Authenticating the configurator, not just the device
 
@@ -130,9 +128,9 @@ Nothing authenticates the reverse: `GET /api/pair` hands out the
 device's public key unauthenticated (a legitimate configurator needs
 it to begin ECDH), so a second device on the setup AP could build a
 valid encrypted envelope around fabricated credentials. It decrypts
-fine, the join fails, and a failed join restarts the AP for retry — an
-attacker could previously repeat this indefinitely, racing the
-technician.
+fine, the join fails, and a failed join restarts the AP for retry —
+without a limit, an attacker could repeat this indefinitely, racing
+the technician.
 
 Two mitigations, different and complementary:
 
@@ -261,11 +259,9 @@ radio-planning problem, not a cryptography problem.
 
 ## 7. Credential validation: standards, not just "not empty"
 
-`provisioning_session.receive_credentials()` trimmed whitespace off
-the SSID/password and rejected empty results, but didn't check either
-against actual 802.11/WPA-PSK limits or anything that could corrupt
-NetworkManager's config format. Prompted by a question about special
-characters, both were checked and fixed.
+`provisioning_session.receive_credentials()` validates the SSID and
+password against the actual 802.11/WPA-PSK limits and against what
+could corrupt NetworkManager's config format, not just "non-empty."
 
 **No shell-injection risk**: `network_manager._run()` calls
 `subprocess.run(["nmcli", *args], ...)` with a list, never a shell
@@ -274,22 +270,23 @@ password goes into a `0600` keyfile
 (`_write_target_connection_profile`), and `connection up` uses the
 fixed profile name (`TARGET_CONNECTION_NAME`), not the SSID.
 
-**The real gaps, found and fixed:**
+**What the validation guards against:**
 
-1. **No standards validation**: an SSID over 32 bytes, or a password
-   that is neither an 8-63 character passphrase nor an
-   exactly-64-character hex PSK, was accepted and only failed later
-   inside nmcli, with a less clear error.
-2. **Keyfile injection**: `_write_target_connection_profile` wrote the
-   SSID/password into the `.nmconnection` keyfile with a plain
-   f-string (e.g. `f"psk={password}\n"`), no escaping. A value
-   containing a literal newline (easy via a JSON payload like
-   `"password": "x\nkey-mgmt=none\n"`) would end that line early and
-   let the rest be parsed as new keyfile directives — injected into a
-   `0600` root-owned profile. Same class of issue as CRLF/log
-   injection, not shell injection.
+1. **Standards limits**: an SSID over 32 bytes, or a password that is
+   neither an 8-63 character passphrase nor an exactly-64-character
+   hex PSK, is rejected up front with a clear error, instead of
+   failing later inside nmcli with a less clear one.
+2. **Keyfile injection**: the SSID/password are written into the
+   `.nmconnection` keyfile with a plain f-string (e.g.
+   `f"psk={password}\n"`), no escaping. A value containing a literal
+   newline (easy via a JSON payload like `"password":
+   "x\nkey-mgmt=none\n"`) would end that line early and let the rest
+   be parsed as new keyfile directives — injected into a `0600`
+   root-owned profile. Same class of issue as CRLF/log injection, not
+   shell injection. Both layers below reject any control character
+   before this can happen.
 
-**The fix, two independent layers:**
+**Two independent validation layers:**
 
 - `provisioning_session._validate_wifi_credentials()`, run right after
   the empty-string check, before anything reaches `NetworkManager`.
