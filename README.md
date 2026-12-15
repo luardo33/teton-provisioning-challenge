@@ -219,16 +219,19 @@ Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Deactivated succe
 
 **5. Already-provisioned device, 3-6s press is a no-op:**
 ```
-Button held 3-6s: open-AP action triggered
-Device is already provisioned, ignoring open-AP press. Factory reset (6+s) first to reconfigure.
+INFO teton.button_listener: Button held 3-6s: open-AP action triggered
+INFO teton.button_listener: Device is already provisioned, ignoring open-AP press. Factory reset (6+s) first to reconfigure.
 ```
 
 **6. Factory reset (6+s), device back to unprovisioned:**
 ```
-factory-reset action triggered
-removed saved connection profiles, device is back in setup mode
-Factory reset done.
+Dec 14 11:44:54 ... INFO teton.button_listener: Button held 6+s: factory-reset action triggered
+INFO teton.button_listener: Factory reset done. Device is back in setup mode, waiting for the next button press to open the AP again.
 ```
+
+(Steps 5-6: logger name and level are exactly what `device/button_listener.py`'s
+own logging format produces; this run's timestamps weren't all preserved in
+what was captured, beyond the one shown.)
 
 Also confirmed: the first join attempt sometimes fails with `nmcli`'s
 ambiguous "Secrets were required, but not provided" (`CLAUDE.md`'s
