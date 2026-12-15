@@ -335,13 +335,15 @@ def _start_captive_portal(host: str, pairing, secure_url: str):
 
 
 def _exit_after_success(session: ProvisioningSession, main_server, captive_server, grace_s: float) -> None:
-    """Waits for an actual successful join, then stops both listeners so
-    this process exits cleanly instead of serving forever with no one
-    watching. A clean exit (status 0) matters specifically because
-    systemd/teton-provisioning.service uses Restart=on-failure, not
-    Restart=always: that unit was already written for a one-shot,
-    once-per-boot process, this is what makes app.py actually behave
-    like one.
+    """Waits for an actual successful join, then stops both listeners for
+    this attempt instead of serving forever with no one watching. This
+    does not exit the process: when `python3 app.py` or scripts/demo.sh
+    runs app.py standalone, it does, since app.py's own main thread is
+    what's blocked waiting for the servers; but under
+    systemd/teton-provisioning.service, button_listener.py's always-on
+    process calls start_attempt() itself (see this file's own top
+    docstring), and that process keeps running afterward to watch for
+    the next button press.
 
     Never fires on a failed attempt, including one that is about to be
     retried (session.connected_event is only set on the CONNECTED

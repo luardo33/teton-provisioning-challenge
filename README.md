@@ -194,11 +194,10 @@ interface. Journal lines, in order:
 2026-12-14 08:17:22,199 INFO teton.session: Connected to target network, ip=192.168.1.27
 ```
 
-**4. Marker written, clean shutdown:**
+**4. Marker written:**
 ```
 2026-12-14 08:17:22,199 INFO teton.session: Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
 2026-12-14 08:17:22,199 INFO teton.app: Provisioning succeeded, exiting in 5s so the last status poll can land
-Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Deactivated successfully.
 ```
 
 **5. Already-provisioned device, 3-6s press is a no-op:**
