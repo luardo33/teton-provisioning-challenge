@@ -37,29 +37,24 @@ sending; the device decrypts and joins.
 
 ## 3. How credentials are protected in transit
 
-**Update:** the sequence diagram and PIN description below are design
-history. `master` no longer has a PIN; a held physical button now
-proves "a human is at the device right now" instead, and
-`/api/provision` does not check one. Everything else below is
-current. See `docs/DESIGN_DISCUSSION.md` item 3.
-
 ```mermaid
 sequenceDiagram
     participant T as Technician
     participant C as Configurator (phone/laptop)
     participant D as Teton Device
 
-    D->>D: Generate X25519 keypair + fingerprint for this session
-    D->>T: Show QR code, fingerprint, and one-time PIN on screen
+    T->>D: Hold the setup button 3-6s
+    D->>D: Open temporary AP, generate X25519 keypair + fingerprint
+    D->>T: Show QR code + fingerprint on screen
     T->>C: Scan QR code
     C->>D: Join temporary AP (WPA2-PSK, one-time password)
     C->>D: GET /api/pair
     D-->>C: Device public key + fingerprint
     T->>T: Confirm fingerprint matches the device's own screen
     C->>C: Ephemeral X25519 keypair, ECDH, HKDF-SHA256 session key
-    C->>C: Encrypt {SSID, password, PIN} with AES-256-GCM
+    C->>C: Encrypt {SSID, password} with AES-256-GCM
     C->>D: POST /api/provision (encrypted payload)
-    D->>D: Derive same session key, decrypt, verify PIN + auth tag
+    D->>D: Derive same session key, decrypt, verify auth tag
     D->>D: nmcli: join the real facility network
     D-->>C: Status: CONNECTED (or FAILED, retry allowed)
 ```
@@ -145,18 +140,20 @@ Two mitigations, different and complementary:
    (`PROVISION_RATE_LIMIT_MAX_ATTEMPTS`/`_WINDOW_S` in
    `device/app.py`). Distinct DHCP addresses per device bound how many
    attempts one bad source gets. Doesn't distinguish malice from a typo.
-2. **A one-time setup PIN** (`device/provisioning_session.py`,
-   `_generate_pin`), checked before decryption. Unlike the
-   fingerprint/public key, never served by any endpoint — only shown
-   on the device's own screen. A script talking only to the API can't
-   learn or feasibly guess it (6 digits, plus the rate limit). The one
-   proof of "physically seen this device."
+2. **The button hold itself** (`device/button_listener.py`): the setup
+   AP doesn't exist until someone holds the device's physical button
+   3-6s, which requires touching the device, not just standing near
+   it. It's a one-time gate, not a per-request check, though: once the
+   AP is open, anyone who joins within the window (default 300s,
+   `AP_WINDOW_S` in `device/app.py`) can call `/api/provision`, same as
+   the legitimate technician.
 
-**What the PIN can't fix:** both the AP password and PIN are on the
-same screen, readable by anyone standing close enough — a legitimate
-technician and an attacker in the same spot have the same information.
-Closing that needs a different secret that never shares a screen with
-the AP password (e.g. a code under a tamper-evident seal, checked
+**What the button can't fix:** the AP password and fingerprint are
+still shown on an unlocked screen, readable by anyone standing close
+enough while the window is open — a legitimate technician and a
+bystander who walks up a moment later have the same information for
+that window. Closing that needs a secret that never appears on a
+shared screen (e.g. a code under a tamper-evident seal, checked
 against a factory identity) — larger infrastructure (per-device
 factory secrets, likely mTLS), listed as future work in section 6, not
 attempted here.
@@ -245,7 +242,7 @@ Changes needed:
 
 | # | Change | Why / how |
 |---|---|---|
-| 1 | **Pre-stage over wired, in parallel**, not door to door over Wi-Fi | One configurator has one Wi-Fi radio, so only one `Teton-Setup-xxx` at a time; wired removes that limit. Device-side: `network_manager.py`'s AP-mode calls never run, gets a DHCP lease over Ethernet instead; discovery via the staging laptop's own DHCP lease table or mDNS/Zeroconf (`_teton-provision._tcp` via `avahi`). Also simplifies section 3's trust model: a cable/switch port identifies the device by construction, so the PIN/fingerprint step could reasonably be dropped for wired bench staging |
+| 1 | **Pre-stage over wired, in parallel**, not door to door over Wi-Fi | One configurator has one Wi-Fi radio, so only one `Teton-Setup-xxx` at a time; wired removes that limit. Device-side: `network_manager.py`'s AP-mode calls never run, gets a DHCP lease over Ethernet instead; discovery via the staging laptop's own DHCP lease table or mDNS/Zeroconf (`_teton-provision._tcp` via `avahi`). Also simplifies section 3's trust model: a cable/switch port identifies the device by construction, so the fingerprint step could reasonably be dropped for wired bench staging |
 | 2 | **Batch the credential handoff**, not the Wi-Fi handoff | Configurator holds one facility's credentials (e.g. fetched once from Smith's fleet API) and pushes to many devices at once, reusing the same ECDH/AES-GCM protocol per device — only the fingerprint tap repeats (or is skipped over wired, per item 1) |
 | 3 | **A fleet-level audit trail** | At 200 devices, "did device #137 get provisioned, with what result" needs a log, not memory — the existing `/api/status` and structured logging would report back to Smith once online |
 | 4 | **Fail fast and loud, in a punch-list UI**, not a per-device page | A running tally (done/failed/pending) so a handful of bad devices don't get lost among 190 good ones |
