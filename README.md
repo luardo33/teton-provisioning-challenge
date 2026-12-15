@@ -1,6 +1,7 @@
 # Teton Device Wi-Fi Provisioning
 
-A provisioning flow between a **configurator** (phone or laptop) and a
+A provisioning flow between a **configurator** (any device with a
+camera or Wi-Fi client capability — phone, laptop, iPad) and a
 **Teton Device** (the machine being set up): no internet required, no
 plaintext credentials over the air, no developer skills needed to
 operate it.
@@ -8,19 +9,51 @@ operate it.
 See `docs/ARCHITECTURE.md` for design rationale, threat model, and
 scaling notes. This file covers setup and how to run it.
 
+## Hardware assumptions
+
+The brief leaves the physical hardware open, so this solution assumes:
+
+- **The Teton Device has a screen or console** (to show the QR code and
+  fingerprint) **and a physical setup button**. A label-only,
+  screenless device needs a different design —
+  `docs/DESIGN_DISCUSSION.md` items 1 and 6.
+- **The Teton Device's Wi-Fi radio supports AP (master) mode**, so it
+  can host its own temporary access point on the same radio it later
+  uses to join the real network:
+  ```bash
+  iw list | grep -A 10 "Supported interface modes"   # look for AP
+  ```
+- **The configurator** is any device with a camera (to scan the QR
+  code) or that can join a Wi-Fi network by hand — a phone, a laptop,
+  an iPad, or the CLI tool in this repo.
+- Ubuntu 22.04+ with `NetworkManager` (default on a standard install).
+- Root privileges (`nmcli`, binding port 80), and no firewall blocking
+  ports 80/8443.
+
+**What was actually tested:** an ASUS laptop running Ubuntu 26.04 LTS
+from a live USB session (no persistent storage — a reboot wipes it),
+with its own built-in Wi-Fi chip (`wlo1`) as both the Teton Device's
+radio and, in this guide, as the stand-in for a second Wi-Fi client. No
+real GPIO button was available, so a held `F12` key stands in for the
+physical button everywhere below — see
+`docs/DESIGN_DISCUSSION.md` item 3 for that substitution. A VM's
+default virtual Wi-Fi adapter can't host its own AP; it would need to
+be passed through directly (USB passthrough) to satisfy the AP-mode
+assumption above.
+
 ## How it works
 
 ```mermaid
 sequenceDiagram
-    participant T as Technician
+    participant T as Technician (non-technical)
     participant C as Configurator (phone)
-    participant D as Teton Device
+    participant D as Teton Device (laptop)
 
     T->>D: Hold the setup button 3-6s
     D->>D: Start temporary Wi-Fi AP, show QR code + fingerprint
     T->>C: Scan QR code
     C->>D: Join temporary AP, open pairing page
-    T->>C: Confirm fingerprint, enter facility Wi-Fi name and password
+    T->>C: Confirm fingerprint, enter facility Wi-Fi name (SSID) and password
     C->>D: Send credentials (encrypted in the browser)
     D->>D: Join the real facility network
 ```
@@ -29,9 +62,8 @@ sequenceDiagram
    temporary AP (`Teton-Setup-<id>`).
 2. The technician scans the QR code (or joins by hand) and confirms the
    fingerprint shown matches the device's screen.
-3. The technician enters the facility Wi-Fi name and password,
-   encrypted in the browser (X25519 + AES-256-GCM) before sending. No
-   PIN: the button hold already proved presence.
+3. The technician enters the facility Wi-Fi name (SSID) and password,
+   encrypted in the browser (X25519 + AES-256-GCM) before sending.
 4. The device decrypts it, tears down the temporary AP, and joins the
    real network.
 
@@ -54,56 +86,20 @@ flowchart LR
 | `device/` | Flask/HTTPS server, captive-portal listener, crypto, QR code, nmcli wrapper |
 | `device/button_listener.py` | Always-on watcher systemd runs: 3-6s opens the AP, 6+s factory-resets |
 | `configurator_web/` | Browser-based configurator, served by the device |
-| `configurator_cli/` | CLI configurator, for a second laptop; also the test harness |
-| `scripts/demo.sh` | Runs the whole flow in simulate mode, no Wi-Fi hardware needed, saves a transcript to `evidence/` |
+| `configurator_cli/` | CLI configurator for a terminal instead of a phone browser (e.g. a second laptop); also doubles as the automated test harness `scripts/demo.sh` and the test suite drive directly |
+| `scripts/demo.sh` | Runs the whole flow in simulate mode, no Wi-Fi hardware needed, then runs the test suite |
 | `scripts/node_configurator_sim.js` | Drives the real browser `app.js` from Node, to prove it interoperates with the Python device |
 | `tests/` | pytest suite: crypto roundtrip, tamper detection, full session state machine |
 | `docs/ARCHITECTURE.md` | Design rationale, threat model, scaling notes |
 | `docs/DESIGN_DISCUSSION.md` | Further discussion not asked for by the brief |
 | `docs/CONFIGURATION_GUIDE.md` | Build, install, and step-by-step technician guide with screenshots. Also served live at `GET /help` |
-| `evidence/` | Where `demo.sh` saves its transcripts at runtime (not checked into the repo) |
+| `evidence/` | Where `demo.sh` saves its simulated-run transcripts at runtime (not checked into the repo). The real device's provisioning logs are shown inline in "Evidence of a successful run" below |
 
-## Quick start: simulated demo (no Wi-Fi hardware needed)
-
-Runs the full protocol for real — TLS, X25519/AES-GCM, a real HTTP
-server and browser-side crypto driven from Node — on any Ubuntu
-machine. Only the two `nmcli` calls needing an actual Wi-Fi radio are
-swapped for log lines.
-
-```bash
-./scripts/setup.sh   # installs python3, pip, nodejs, npm, network-manager, requirements.txt
-./scripts/demo.sh
-```
-
-Prints the transcript and saves it to `evidence/demo-run-<timestamp>.log`.
-
-## Running the real thing, on real Ubuntu hardware
-
-### Hardware requirements
-
-- **A screen or console** for the QR code and fingerprint (a label-only,
-  screenless device needs a different design — `docs/DESIGN_DISCUSSION.md`
-  items 1 and 6).
-- Ubuntu 22.04+ with `NetworkManager` (default on a standard install).
-- A Wi-Fi adapter with **AP (master) mode** support:
-  ```bash
-  iw list | grep -A 10 "Supported interface modes"   # look for AP
-  ```
-  No AP mode? The simulated demo above still proves the protocol end
-  to end.
-- A VM's Wi-Fi adapter must be passed through directly (USB
-  passthrough) — a default virtual adapter can't host its own AP.
-- Root privileges (`nmcli`, binding port 80).
-- No firewall blocking ports 80/8443:
-  ```bash
-  sudo ufw allow 80/tcp && sudo ufw allow 8443/tcp
-  ```
-
-### Setup and install
+## Build, install, and provision it (real Ubuntu hardware)
 
 ```bash
 ./scripts/setup.sh
-nmcli device status   # find your Wi-Fi interface, e.g. wlan0
+nmcli device status   # find your Wi-Fi interface, e.g. wlo1/wlan0
 ./scripts/build_deb.sh
 sudo apt install ./teton-provisioning_1.0.0_all.deb
 ```
@@ -119,21 +115,7 @@ sudo apt install ./teton-provisioning_1.0.0_all.deb
   sudo journalctl -u teton-provisioning.service -f
   ```
 
-For manual/dev runs without installing a service (skips the
-physical-presence check):
-
-```bash
-cd device
-sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<your-wifi-interface> python3 app.py
-```
-
-To uninstall: `sudo apt remove teton-provisioning` (or `purge` to also
-remove `/etc/teton-provisioning.env`); run `factory_reset.sh` too if
-you want NetworkManager's own profiles gone.
-
-### Provision it
-
-Hold the button 3-6s, then **with a phone**:
+Hold the button 3-6s, then **with a phone** (or any configurator):
 
 - Scan the QR code. It should pop up a "Sign in to network" page on
   its own (confirmed on iPhone; on a Samsung Galaxy S8 it didn't, but
@@ -141,7 +123,7 @@ Hold the button 3-6s, then **with a phone**:
 - If it doesn't pop up, join the printed network and open the printed
   URL by hand.
 - Confirm the fingerprint matches the device's screen, then enter your
-  real Wi-Fi name and password. No PIN needed.
+  real Wi-Fi name (SSID) and password.
 
 **With the CLI configurator instead:**
 
@@ -168,6 +150,10 @@ ip addr show <your-wifi-interface>
 Should show an IP from the real network; `teton-provisioning-ap`
 should be gone.
 
+To uninstall: `sudo apt remove teton-provisioning` (or `purge` to also
+remove `/etc/teton-provisioning.env`); run `factory_reset.sh` too if
+you want NetworkManager's own profiles gone.
+
 ## Returning the machine to how it was
 
 ```bash
@@ -186,8 +172,10 @@ sudo apt remove -y nodejs npm
 
 ## Evidence of a successful run
 
-From a real `.deb`/systemd install on the test laptop, `postinst`
-auto-detecting the Wi-Fi interface. Journal lines, in order:
+From a real `.deb`/systemd install on the test laptop (an ASUS
+machine, Ubuntu 26.04 LTS live USB, joined to the Wi-Fi network
+`Bunkeren` for this exercise), `postinst` auto-detecting the Wi-Fi
+interface. Journal lines, in order:
 
 **1. Button held 3-6s, AP opens:**
 ```
@@ -237,11 +225,22 @@ Also confirmed: the first join attempt sometimes fails with `nmcli`'s
 ambiguous "Secrets were required, but not provided" (`CLAUDE.md`'s
 "Known gaps") — the device's 5s-backoff retry is what produces step 3
 above. A full clean-room dress rehearsal (reboot, clone, build, button
-flow) completed end to end, and the simulated demo (`scripts/demo.sh`)
-runs the same protocol with no Wi-Fi hardware, saving its own
-transcript to `evidence/` each run.
+flow) completed end to end.
 
-## Running the tests
+## Simulated demo (optional, no Wi-Fi hardware needed)
+
+For a reviewer without a spare Wi-Fi-AP-capable machine: runs the full
+protocol for real — TLS, X25519/AES-GCM, a real HTTP server and
+browser-side crypto driven from Node — on any Ubuntu machine. Only the
+two `nmcli` calls needing an actual Wi-Fi radio are swapped for log
+lines, and it runs the full test suite as its last step:
+
+```bash
+./scripts/setup.sh   # installs python3, pip, nodejs, npm, network-manager, requirements.txt
+./scripts/demo.sh
+```
+
+To run just the tests, without the rest of `demo.sh`:
 
 ```bash
 python3 -m pytest tests/ -v
