@@ -191,30 +191,30 @@ auto-detecting the Wi-Fi interface. Journal lines, in order:
 
 **1. Button held 3-6s, AP opens:**
 ```
-Starting temporary AP ssid=Teton-Setup-589b6769 on interface=wlo1
-Setup AP limited to a single connected device (dhcp-lease-max=1)
+2026-12-14 07:58:02,325 INFO teton.network_manager: Starting temporary AP ssid=Teton-Setup-589b6769 on interface=wlo1
+2026-12-14 07:58:02,325 INFO teton.network_manager: Setup AP limited to a single connected device (dhcp-lease-max=1)
 ```
 
 **2. Phone joins, captive portal pops up, pairs:**
 ```
-Apple captive-portal probe received, serving the landing page directly
-GET /hotspot-detect.html HTTP/1.1" 200
-GET /api/pair HTTP/1.1" 200
+2026-12-14 07:58:15,243 INFO teton.captive_portal: Apple captive-portal probe received, serving the landing page directly
+2026-12-14 07:58:15,244 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 07:58:15] "GET /hotspot-detect.html HTTP/1.1" 200 -
+2026-12-14 08:15:49,327 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:15:49] "GET /api/pair HTTP/1.1" 200 -
 ```
 
 **3. Credentials submitted, device joins the facility network:**
 ```
-Credentials received for target ssid=Bunkeren
-POST /api/provision HTTP/1.1" 200
-Joining target network on interface=wlo1
-Connected to target network, ip=192.168.1.27
+2026-12-14 08:17:15,247 INFO teton.session: Credentials received for target ssid=Bunkeren
+2026-12-14 08:17:15,248 INFO werkzeug: 10.42.0.202 - - [14/Dec/2026 08:17:15] "POST /api/provision HTTP/1.1" 200 -
+2026-12-14 08:17:16,004 INFO teton.network_manager: Joining target network on interface=wlo1
+2026-12-14 08:17:22,199 INFO teton.session: Connected to target network, ip=192.168.1.27
 ```
 
 **4. Marker written, clean shutdown:**
 ```
-Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
-Provisioning succeeded, exiting in 5s so the last status poll can land
-teton-provisioning.service: Deactivated successfully.
+2026-12-14 08:17:22,199 INFO teton.session: Wrote provisioned marker at /var/lib/teton-provisioning/provisioned
+2026-12-14 08:17:22,199 INFO teton.app: Provisioning succeeded, exiting in 5s so the last status poll can land
+Dec 14 08:17:27 ubuntu systemd[1]: teton-provisioning.service: Deactivated successfully.
 ```
 
 **5. Already-provisioned device, 3-6s press is a no-op:**
