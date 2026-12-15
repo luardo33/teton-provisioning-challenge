@@ -1,10 +1,15 @@
 # Teton Device Wi-Fi Provisioning
 
-A provisioning flow between a **configurator** (any device with a
-camera or Wi-Fi client capability — phone, laptop, iPad) and a
-**Teton Device** (the machine being set up): no internet required, no
-plaintext credentials over the air, no developer skills needed to
-operate it.
+A device with no keyboard and no internet connection needs to join a
+hospital's Wi-Fi network, and the only person on site isn't a
+developer. This is how it gets there: hold a button, scan a code,
+type in the Wi-Fi password once, done.
+
+More precisely: a provisioning flow between a **configurator** (any
+device with a camera or Wi-Fi client capability — phone, laptop, iPad)
+and a **Teton Device** (the machine being set up). No internet
+required, no plaintext credentials over the air, no developer skills
+needed to operate it.
 
 See `docs/ARCHITECTURE.md` for design rationale, threat model, and
 scaling notes. This file covers setup and how to run it.
