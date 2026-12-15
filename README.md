@@ -79,31 +79,22 @@ flowchart LR
     A -->|6s+| D[Factory reset]
 ```
 
-## Repository layout
-
-| Path | What it is |
-|---|---|
-| `device/` | Flask/HTTPS server, captive-portal listener, crypto, QR code, nmcli wrapper |
-| `device/button_listener.py` | Always-on watcher systemd runs: 3-6s opens the AP, 6+s factory-resets |
-| `configurator_web/` | Browser-based configurator, served by the device |
-| `configurator_cli/` | CLI configurator for a terminal instead of a phone browser (e.g. a second laptop); also doubles as the automated test harness `scripts/demo.sh` and the test suite drive directly |
-| `scripts/demo.sh` | Runs the whole flow in simulate mode, no Wi-Fi hardware needed, then runs the test suite |
-| `scripts/node_configurator_sim.js` | Drives the real browser `app.js` from Node, to prove it interoperates with the Python device |
-| `tests/` | pytest suite: crypto roundtrip, tamper detection, full session state machine |
-| `docs/ARCHITECTURE.md` | Design rationale, threat model, scaling notes |
-| `docs/DESIGN_DISCUSSION.md` | Further discussion not asked for by the brief |
-| `docs/CONFIGURATION_GUIDE.md` | Build, install, and step-by-step technician guide with screenshots. Also served live at `GET /help` |
-| `evidence/` | Where `demo.sh` saves its simulated-run transcripts at runtime (not checked into the repo). The real device's provisioning logs are shown inline in "Evidence of a successful run" below |
-
 ## Build, install, and provision it (real Ubuntu hardware)
 
 ```bash
-./scripts/setup.sh
 nmcli device status   # find your Wi-Fi interface, e.g. wlo1/wlan0
 ./scripts/build_deb.sh
 sudo apt install ./teton-provisioning_1.0.0_all.deb
 ```
 
+- `build_deb.sh` only needs `dpkg-deb`, part of every Ubuntu install —
+  no `setup.sh`, no `pip`, no `requirements.txt` needed for this path.
+  `apt install` pulls in everything `device/` needs (Flask,
+  `cryptography`, etc.) as regular apt packages, declared in the
+  package's own `Depends:` line, not from `requirements.txt`.
+  `requirements.txt`/`setup.sh` are only for the simulated demo and
+  running the test suite from source (below) — one of its entries
+  (`evdev`) is for `button_listener.py` only.
 - Installs `device/button_listener.py` as an always-on watcher
   (`systemd/teton-provisioning.service`): starts the AP only on a 3-6s
   button hold, restarts on crash.
@@ -249,3 +240,19 @@ python3 -m pytest tests/ -v
 No Wi-Fi hardware needed — exercises the crypto and session state
 machine directly, including failure paths. `tests/test_form_validation_js.py`
 shells out to Node; skipped, not failed, if Node is missing.
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `device/` | Flask/HTTPS server, captive-portal listener, crypto, QR code, nmcli wrapper |
+| `device/button_listener.py` | Always-on watcher systemd runs: 3-6s opens the AP, 6+s factory-resets |
+| `configurator_web/` | Browser-based configurator, served by the device |
+| `configurator_cli/` | CLI configurator for a terminal instead of a phone browser (e.g. a second laptop); also doubles as the automated test harness `scripts/demo.sh` and the test suite drive directly |
+| `scripts/demo.sh` | Runs the whole flow in simulate mode, no Wi-Fi hardware needed, then runs the test suite |
+| `scripts/node_configurator_sim.js` | Drives the real browser `app.js` from Node, to prove it interoperates with the Python device |
+| `tests/` | pytest suite: crypto roundtrip, tamper detection, full session state machine |
+| `docs/ARCHITECTURE.md` | Design rationale, threat model, scaling notes |
+| `docs/DESIGN_DISCUSSION.md` | Further discussion not asked for by the brief |
+| `docs/CONFIGURATION_GUIDE.md` | Build, install, and step-by-step technician guide with screenshots. Also served live at `GET /help` |
+| `evidence/` | Where `demo.sh` saves its simulated-run transcripts at runtime (not checked into the repo). The real device's provisioning logs are shown inline in "Evidence of a successful run" above |
