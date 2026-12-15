@@ -264,14 +264,19 @@ stateDiagram-v2
   `dhcp-lease-max=1` dnsmasq snippet before the AP comes up, so at most
   one device can hold a usable IP on the setup AP at once. This is DHCP-
   layer enforcement, not Wi-Fi-layer: a second phone can still associate
-  to the radio itself (hostapd/wpa_supplicant's job, not dnsmasq's, and
-  nothing here configures a station limit on that), but without a lease
-  it has no route to `/api/pair` or `/api/provision` either way.
-  `clear_stale_dhcp_lease()` runs before every fresh AP to close a gap
-  where a killed process left a stale lease blocking the next one.
-  Residual, accepted risk: a second phone associating and winning the
-  DHCP race microseconds before the legitimate one — denial-of-service,
-  not credential theft.
+  to the radio itself (`wpa_supplicant`'s AP mode, which is what
+  `nmcli device wifi hotspot` actually drives here, not `hostapd` —
+  neither it nor NetworkManager's own connection schema exposes a
+  station-limit setting), but without a lease it has no route to
+  `/api/pair` or `/api/provision` either way. `clear_stale_dhcp_lease()`
+  runs before every fresh AP to close a gap where a killed process
+  left a stale lease blocking the next one. Residual, accepted risk: a
+  second phone associating and winning the DHCP race microseconds
+  before the legitimate one — denial-of-service, not credential theft.
+  Closing it at the Wi-Fi layer itself needs `hostapd` in place of
+  `nmcli`'s hotspot, scoped in `docs/FUTURE_WORK.md` item 6; not done
+  here since it would replace the one mechanism proven on real
+  hardware, untested against the target Wi-Fi chipset.
   This, the button hold, and the QR code each solve a different
   problem (which device a request belongs to, that a human is present
   right now, and a convenient handover), so none of the three

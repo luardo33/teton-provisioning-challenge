@@ -125,3 +125,52 @@ An LED only indicates state — not a secret or proof of presence, so it
 carries none of section 3's trust model and needn't be unique per
 device. Not implemented for the same reason as item 1: no
 addressable-LED hardware to validate a design against.
+
+## 6. A real 802.11-layer single-client limit, not just DHCP
+
+`docs/ARCHITECTURE.md` section 4 is explicit that
+`limit_ap_to_single_client()` only caps DHCP leases at 1
+(`dhcp-lease-max=1`). A second phone can still associate to the setup
+AP's radio itself; it just can't get an IP or reach `/api/pair` or
+`/api/provision` without one. That's because the AP is brought up with
+`nmcli device wifi hotspot`, which drives `wpa_supplicant`'s own AP
+mode under the hood, not `hostapd` — and `wpa_supplicant`'s AP mode
+has no equivalent of hostapd's `max_num_sta`. NetworkManager's own
+connection schema has no station-limit property either; confirmed
+against Red Hat's own `nmcli` hotspot documentation and a
+NetworkManager-maintainer mailing-list thread, neither of which show
+one.
+
+**The real fix:** stop using `nmcli device wifi hotspot` for the setup
+AP and run `hostapd` directly instead, with `max_num_sta=1` in its
+config. Concretely:
+
+1. Generate a `hostapd.conf` per session (`interface`, `ssid`,
+   `wpa_passphrase`, `max_num_sta=1`) in place of the `nmcli device
+   wifi hotspot` call in `start_access_point()`.
+2. Bring the interface up and give it a static address by hand (`ip
+   link set <iface> up`, `ip addr add 192.168.4.1/24 dev <iface>`) —
+   `nmcli`'s shared-mode addressing goes away along with the `nmcli`
+   call that provided it.
+3. Run `dnsmasq` directly against that interface for DHCP/DNS, instead
+   of relying on NM's own shared-mode dnsmasq instance.
+   `dhcp-lease-max=1` stays — worth keeping even with a real station
+   limit, as defense in depth, not a replacement for it.
+4. Reverse all of it cleanly in `stop_access_point()`: stop `hostapd`
+   and `dnsmasq`, flush the address, and hand the interface back to
+   NetworkManager so `connect_to_network()`'s later join still works.
+
+**Why not done now:** this replaces the one mechanism that's actually
+been proven on real hardware this project, through several
+hardware-only bugs already found and fixed in it (the DNS-hijack
+timing issue, the `nmcli` "Secrets were required, but not provided"
+race, a stale-DHCP-lease bug — `docs/ARCHITECTURE.md` section 4 and
+`CLAUDE.md`'s "Known gaps"). A `hostapd` integration, written without
+access to the target Wi-Fi chipset to validate against, risks trading
+a known, narrow, already-mitigated gap (DHCP-level enforcement already
+blocks the practical attack) for a new and untested one, right before
+this needs to be presented. `hostapd` is the architecturally correct
+tool for this — NetworkManager's hotspot mode is a convenience wrapper
+meant for sharing a laptop's own internet connection, not a
+security-sensitive provisioning AP — so this is a sequencing decision,
+not a disagreement about the right design.
