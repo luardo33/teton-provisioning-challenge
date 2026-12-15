@@ -18,7 +18,7 @@ systemctl against a separately-running app.py. An earlier version of
 this ran as two separate systemd units coordinating over systemctl
 calls and a SIGUSR1 signal, dropped in favor of this.
 
-Design, matching docs/DESIGN_DISCUSSION.md items 1-3:
+Design, matching docs/ARCHITECTURE.md section 4 and docs/FUTURE_WORK.md item 1:
   - Hold 3-6 seconds: bring the setup AP up if no attempt is already
     running (Orchestrator.open_ap() calls app.start_attempt()), or, if
     one is, extend its open window instead of starting a second one on

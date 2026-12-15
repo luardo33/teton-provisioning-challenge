@@ -41,18 +41,17 @@ physically holding the button for 3-6s (see device/button_listener.py),
 which is the same physical-presence guarantee a PIN would provide.
 An earlier version of this design used a one-time PIN instead, before
 the button existed; see provisioning_session.receive_credentials's own
-docstring and docs/ARCHITECTURE.md section 3 and
-docs/DESIGN_DISCUSSION.md item 3 for the fuller reasoning, including
-why the fingerprint-confirmation step
-stays regardless (it guards against a different thing, a rogue
-device, that physical access to a button does nothing to rule out).
+docstring and docs/ARCHITECTURE.md section 3 for the fuller reasoning,
+including why the fingerprint-confirmation step stays regardless (it
+guards against a different thing, a rogue device, that physical access
+to a button does nothing to rule out).
 
 The setup AP a provisioning attempt brings up (see start_attempt()
 below) closes itself after TETON_AP_WINDOW_S seconds if nobody has
 successfully provisioned by then (see _exit_after_ap_window_expires
 below), not just after a successful join. This is what makes
 button_listener.py's 3-6s "open the AP" action a bounded window
-rather than a standing one; see docs/DESIGN_DISCUSSION.md items 1-2.
+rather than a standing one; see docs/ARCHITECTURE.md section 4.
 
 start_attempt() is what makes one provisioning attempt restartable
 without restarting this whole process: button_listener.py is now the
@@ -372,7 +371,7 @@ def _exit_after_ap_window_expires(
     (session.close_ap()), if nobody provisions within window_s of
     this being called. Exists so the button's "open the AP" action
     (device/button_listener.py) opens a bounded window, not a standing
-    one; see AP_WINDOW_S above and docs/DESIGN_DISCUSSION.md items 1-2.
+    one; see AP_WINDOW_S above and docs/ARCHITECTURE.md section 4.
 
     Closing session.close_ap() here, not just the servers, is a fix,
     not the original behavior: an earlier version only shut the

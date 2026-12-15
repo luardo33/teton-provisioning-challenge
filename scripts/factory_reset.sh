@@ -35,12 +35,13 @@
 # work: pressing a real factory-reset button on the device would run
 # the same three steps.
 #
-# A reset run this way (or by a future button/remote-trigger watcher,
-# see docs/DESIGN_DISCUSSION.md item 3) is otherwise invisible
-# the moment the terminal it ran in closes. It is logged to the system
-# journal below (logger -t teton-factory-reset) precisely so "was this
-# device ever factory reset, and when" can be answered from
-# `journalctl -t teton-factory-reset` instead of nobody's memory.
+# A reset run this way (or by device/button_listener.py's 6+s hold, or
+# a future remote-trigger watcher, see docs/FUTURE_WORK.md item 2) is
+# otherwise invisible the moment the terminal it ran in closes. It is
+# logged to the system journal below (logger -t teton-factory-reset)
+# precisely so "was this device ever factory reset, and when" can be
+# answered from `journalctl -t teton-factory-reset` instead of
+# nobody's memory.
 #
 # Usage: sudo ./scripts/factory_reset.sh
 

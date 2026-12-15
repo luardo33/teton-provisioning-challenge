@@ -60,7 +60,7 @@ sudo TETON_SIMULATE=0 TETON_WIFI_INTERFACE=<iface> python3 app.py
 # systemd/teton-provisioning.service (see README.md's "Installing as a
 # systemd service" section): a 3-6s button hold opens the AP, 6+ seconds
 # factory-resets. There is no PIN anymore; the button hold is what
-# proves physical presence (docs/DESIGN_DISCUSSION.md item 3).
+# proves physical presence (docs/ARCHITECTURE.md section 4).
 ```
 
 ## Conventions
@@ -124,7 +124,7 @@ of how it looks:
   available to show the QR, fingerprint, and state; a screenless
   device would need both a fixed factory-printed identity key (not the
   session's ephemeral one) and a status LED communicating mode, see
-  `docs/DESIGN_DISCUSSION.md` items 1 and 6. Neither is
+  `docs/FUTURE_WORK.md` items 1 and 5. Neither is
   implemented, since no test hardware available here has either a
   secure element or addressable LEDs to validate a design against.
 - No fleet-level audit/reporting (status callback to Smith). Scaling

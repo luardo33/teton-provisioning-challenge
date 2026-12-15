@@ -11,7 +11,7 @@ Wants=NetworkManager.service
 # marker's path): this process is now also the thing that watches for
 # the button on an already-provisioned device, the only way such a
 # device can ever be factory-reset back into setup mode (see
-# docs/DESIGN_DISCUSSION.md items 1-3). It must run on every boot,
+# docs/ARCHITECTURE.md section 4). It must run on every boot,
 # provisioned or not, same reasoning as the always-on watcher an
 # earlier version of this design packaged as a second, separate unit,
 # folded into this one instead.

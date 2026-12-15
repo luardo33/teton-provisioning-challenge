@@ -577,7 +577,7 @@ class NetworkManager:
             # successful join relies on (NetworkManager reconnects on
             # its own, this project is not involved), so it should not
             # be left to an implicit default that could change. See
-            # docs/DESIGN_DISCUSSION.md item 5.
+            # docs/FUTURE_WORK.md item 4.
             "autoconnect=true\n"
             "\n"
             "[wifi]\n"

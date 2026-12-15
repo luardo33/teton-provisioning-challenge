@@ -1,8 +1,7 @@
 # Teton Device: configuration guide
 
 Captured on real hardware (ASUS VivoBook, Ubuntu 26.04 LTS, Wi-Fi
-interface `wlo1`), button-based flow (current, replaces the earlier
-PIN-based one). Also served live at `GET /help`.
+interface `wlo1`). Also served live at `GET /help`.
 
 ## 1. Build and install
 
@@ -25,8 +24,8 @@ Purge before reinstalling, not just `install`:
 
 The systemd unit runs `device/button_listener.py`, not `device/app.py`,
 as the one always-on process; it calls into the same provisioning
-logic once the button is held. See `docs/DESIGN_DISCUSSION.md` items 2
-and 3 for why it's one service instead of two.
+logic once the button is held. See `docs/ARCHITECTURE.md` section 4
+for why it's one service instead of two.
 
 Confirm it's up, and leave this running in its own terminal for every
 step below:
@@ -52,8 +51,8 @@ Duration determines the action (key-down to key-up):
 | 3s to 6s | open (or extend) the setup AP, unless already provisioned |
 | 6s or more | factory reset |
 
-No PIN: the button hold itself proves physical presence
-(`docs/DESIGN_DISCUSSION.md` item 3).
+The button hold itself proves physical presence
+(`docs/ARCHITECTURE.md` section 3).
 
 ## 3. Provisioning, step by step
 
@@ -171,5 +170,5 @@ whether auto-detection still needs it before re-adding it.
   reboot.
 - Factory reset needs nothing beyond physical access (hold 6+s). See
   `docs/ARCHITECTURE.md` section 3 for why that's intentional, and
-  `docs/DESIGN_DISCUSSION.md` for the future-work alternative for an
+  `docs/FUTURE_WORK.md` item 2 for the future-work alternative for an
   already-online device.

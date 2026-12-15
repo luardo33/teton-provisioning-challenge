@@ -16,7 +16,7 @@ The brief leaves the physical hardware open, so this solution assumes:
 - **The Teton Device has a screen or console** (to show the QR code and
   fingerprint) **and a physical setup button**. A label-only,
   screenless device needs a different design —
-  `docs/DESIGN_DISCUSSION.md` items 1 and 6.
+  `docs/FUTURE_WORK.md` items 1 and 5.
 - **The Teton Device's Wi-Fi radio supports AP (master) mode**, so it
   can host its own temporary access point on the same radio it later
   uses to join the real network:
@@ -36,7 +36,7 @@ with its own built-in Wi-Fi chip (`wlo1`) as both the Teton Device's
 radio and, in this guide, as the stand-in for a second Wi-Fi client. No
 real GPIO button was available, so a held `F12` key stands in for the
 physical button everywhere below — see
-`docs/DESIGN_DISCUSSION.md` item 3 for that substitution. A VM's
+`docs/ARCHITECTURE.md` section 4 for that substitution. A VM's
 default virtual Wi-Fi adapter can't host its own AP; it would need to
 be passed through directly (USB passthrough) to satisfy the AP-mode
 assumption above.
@@ -253,6 +253,6 @@ shells out to Node; skipped, not failed, if Node is missing.
 | `scripts/node_configurator_sim.js` | Drives the real browser `app.js` from Node, to prove it interoperates with the Python device |
 | `tests/` | pytest suite: crypto roundtrip, tamper detection, full session state machine |
 | `docs/ARCHITECTURE.md` | Design rationale, threat model, scaling notes |
-| `docs/DESIGN_DISCUSSION.md` | Further discussion not asked for by the brief |
+| `docs/FUTURE_WORK.md` | Unimplemented, speculative design work beyond what the brief asks for |
 | `docs/CONFIGURATION_GUIDE.md` | Build, install, and step-by-step technician guide with screenshots. Also served live at `GET /help` |
 | `evidence/` | Where `demo.sh` saves its simulated-run transcripts at runtime (not checked into the repo). The real device's provisioning logs are shown inline in "Evidence of a successful run" above |

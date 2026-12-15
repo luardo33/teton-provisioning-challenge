@@ -1,0 +1,120 @@
+# Future work: device identity, screenless hardware, and production hardening
+
+Not one of the three things the brief asks the architecture writeup to
+cover (channel choice, credential protection, scaling to 200 devices) —
+`docs/ARCHITECTURE.md` answers those directly. This file holds the
+deeper, more speculative design work that question leads to. Read
+`docs/ARCHITECTURE.md` section 6 first; its items 1-5 answer "how
+would this scale to 200 devices," and its closing paragraph links
+here for the rest.
+
+Nothing below is implemented. No test hardware available has a secure
+element, addressable LEDs, or a second facility network to validate
+against — this is design reasoning, not working code.
+
+## 1. A fixed per-unit identity key for screenless devices
+
+Section 3's fingerprint check assumes a human can read live text off
+the device. But `KeyPair.generate()` makes a fresh key and fingerprint
+every session (deliberate for the ECDH key that encrypts credentials),
+so it can't be printed on a factory label for headless devices.
+
+**The fix:** a second, separate identity key pair, generated once and
+persisted, that proves "this is unit #137" and whose fingerprint is
+printed on the label. The session's ECDH key stays ephemeral; the
+identity key only vouches for it, never replaces it. Not implemented —
+every available device has a live console.
+
+- **Mechanically:** an Ed25519 signing keypair signs the fresh session
+  public key plus a nonce each session. The configurator verifies that
+  signature against the identity public key — it never holds any
+  private key. The technician compares the identity key's fingerprint
+  to the label, the same step as section 3 but against a label instead
+  of a screen.
+- **New assumption: a trustworthy manufacturing/labeling process.** A
+  live fingerprint is trustworthy by construction; a label only as
+  trustworthy as whoever printed and attached it — the same
+  tamper-evident-seal mitigation section 3 names applies here.
+- **The presence check doesn't need the same fix.** Proving someone is
+  physically present right now doesn't depend on a screen — the button
+  hold works the same on a screenless device. Only the fingerprint,
+  which has to be read and compared by a human, needs a substitute for
+  the missing screen, which is what the identity key above is for.
+
+**Key storage is the trust boundary:**
+
+| Option | Trust level |
+|---|---|
+| Ephemeral, RAM-only (current session key) | Nothing at rest to steal — but can't be printed on a label |
+| Plain file on disk | Bring-up stopgap only, not a posture for a hospital |
+| Secure element (Microchip ATECC608A-class, discrete TPM 2.0, or an SoC with on-chip OTP-fused storage — several i.MX8-class parts have this) | Never exposes the private key — the real answer, not validated here |
+
+## 2. Factory reset: a fleet-authenticated alternative
+
+`scripts/factory_reset.sh` and `device/button_listener.py`'s 6+s hold
+(`docs/ARCHITECTURE.md` section 4) both need physical access to the
+device, which is fine today: section 3's threat model already treats
+physical access as a legitimate technician's access.
+
+Once a fleet link to Smith's systems exists (section 6, item 3), a
+remote reset authenticated by that API becomes the real answer for an
+already-online device, with the button kept as an offline fallback —
+not attempted here, since it depends on the fleet link existing first.
+"Device #137 was factory reset at 14:32" is exactly the kind of event
+that reporting path would carry back to Smith; locally,
+`scripts/factory_reset.sh` already logs to the system journal
+(`journalctl -t teton-factory-reset`).
+
+## 3. Production-hardening gaps this exercise doesn't attempt
+
+The ones a reviewer comparing this to balena/AWS IoT/Azure IoT Hub DPS
+would reasonably ask about:
+
+| Gap | Why it's out of scope here |
+|---|---|
+| **No fleet-level remote management** — no OTA, no remote shell/VPN tunnel, no central dashboard | Item 2's audit-trail hook is the attachment point; deliberate scope boundary. The core mechanism (temporary AP + captive portal) matches balena's open-source `wifi-connect`, but adds encrypted, fingerprint-authenticated handoff where that project has a plain, unauthenticated HTTP form |
+| **No OS/firmware integrity chain** — no secure boot, signed rootfs, or A/B rollback protection | Matters more here since the device handles Wi-Fi credentials, and section 6 item 5's persistent-data partition means even a signed rootfs would leave credentials on an unverified writable partition. Needs a BSP/bootloader layer this repo doesn't have |
+| **No stated regulatory posture** | FDA premarket cybersecurity guidance and IEC 62443 expect a documented posture (SBOM, vulnerability-disclosure process, threat modeling) for a hospital Wi-Fi-credential device. This repo has the threat modeling (section 3) but claims no compliance — a paperwork exercise outside a take-home's scope |
+
+Item 1's fixed identity key already covers a fourth comparable gap —
+factory-provisioned device identity (AWS IoT's/Azure DPS's zero-touch
+provisioning) — for the same reason: needs a secure element or
+persisted key, with no hardware available to validate against.
+
+## 4. What happens when the facility changes its Wi-Fi password after devices are provisioned
+
+Two failure shapes:
+
+- **A short, transient drop** needs no code change: NetworkManager's
+  `autoconnect=true` default already retries and reconnects.
+- **A genuine password rotation** is harder: the device loses its only
+  network path instantly, so nothing can push a new credential to it.
+  Re-provisioning works but means a technician visiting every device —
+  the same five-hour problem section 6 item 1 describes for first
+  commissioning, now triggered by routine IT policy.
+
+Three answers, ranked by how much they change the current design:
+
+| # | Answer | Trade-off |
+|---|---|---|
+| 1 | **Recommended for real deployment, not attempted here:** WPA2/3-Enterprise with 802.1X/RADIUS, each device its own credential (item 1's identity key fits naturally) | One device's rotation never touches the others — but a bigger architectural change than this project's current design |
+| 2 | **Within the current PSK model:** proactive push through Smith before the cut, using the fleet link section 6 item 3 proposes — IT gives Smith the new password ahead of time, Smith pushes it to each device over its still-working old connection (authenticated by the identity key), stored pending until IT cuts the old one | Turns "after everyone is broken" into "before anyone is" — but needs the fleet link to exist first |
+| 3 | **A narrower device-side fallback** for stragglers or no-Smith deployments: distinguish a sustained WPA auth failure (the same `psk mismatch` signal section 4 discusses, past a threshold) from a transient drop, and reopen a short, loudly-logged setup AP reusing the device's existing identity | Not implemented: needs a new state beyond `FAILED`, and care not to have 200 devices pop an AP on every radio hiccup (the same risk section 6 item 5 flags) |
+
+## 5. Mode indication for a screenless device, not implemented
+
+No test hardware here has addressable LEDs. States a technician would
+need signaled without reading text:
+
+| State | Signal |
+|---|---|
+| Idle/provisioned (production) | Off, or steady on |
+| Setup AP open, waiting for configurator | A distinct pattern |
+| Connecting (`CONNECTING`) | A different pattern |
+| Failed join, AP reopened for retry (`FAILED`) | A clear failure pattern |
+| Factory reset in progress | A distinct, hard-to-trigger-by-accident pattern (destructive action) |
+
+An LED only indicates state — not a secret or proof of presence, so it
+carries none of section 3's trust model and needn't be unique per
+device. Not implemented for the same reason as item 1: no
+addressable-LED hardware to validate a design against.

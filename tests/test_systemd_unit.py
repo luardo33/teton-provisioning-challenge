@@ -64,7 +64,7 @@ def test_is_not_gated_by_the_provisioned_marker():
     here: this unit must start whether or not the device is already
     provisioned, since its 6+s factory-reset action is the only way to
     get an already-provisioned device back into setup mode from the
-    button (see docs/DESIGN_DISCUSSION.md items 1-3). A
+    button (see docs/ARCHITECTURE.md section 4). A
     ConditionPathExists= copied in from an earlier, provisioning-only
     version of this unit would silently disable the button on every
     already-provisioned device."""

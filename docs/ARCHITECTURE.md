@@ -198,6 +198,37 @@ stateDiagram-v2
   not a retry. A retry late in the window can still be cut off by its
   unrelated expiry, confirmed on real hardware. See `CLAUDE.md`'s
   "Known gaps."
+- **Entering `AP_UP`, and leaving it again on factory reset:** this
+  diagram starts once the setup AP is already open. Getting there (and
+  tearing a provisioned device back down to unprovisioned) is handled
+  by `device/button_listener.py`, an always-on watcher that runs
+  separately from `app.py` — needed because once a device is
+  provisioned, `teton-provisioning.service`'s own
+  `ConditionPathExists=!...provisioned` means the main service isn't
+  running at all, so there's no live process left to notice a button
+  press. It calls into `app.py`'s own functions in-process rather than
+  shelling out to `systemctl`, so there's only one running service, not
+  two coordinating over a signal. A 3-6s hold enters `AP_UP` (or
+  extends the window if one is already open), but only when the device
+  isn't yet provisioned (`Orchestrator.open_ap()` checks
+  `_is_provisioned()` first); a 6+s hold factory-resets and returns to
+  unprovisioned, tearing down the actual access point via
+  `ProvisioningSession.close_ap()`, not just the HTTP/HTTPS servers
+  behind it. `_pick_preferred_device` selects the real keyboard by
+  name, since a touchpad's auxiliary HID interface can falsely claim
+  the same key code; `TETON_BUTTON_DEVICE` remains a manual override.
+- **Only one configurator at a time:**
+  `NetworkManager.limit_ap_to_single_client()` writes a
+  `dhcp-lease-max=1` dnsmasq snippet before the AP comes up, so a
+  second phone can't get an IP while one is already connected;
+  `clear_stale_dhcp_lease()` runs before every fresh AP to close a gap
+  where a killed process left a stale lease blocking the next one.
+  Residual, accepted risk: a second phone connecting microseconds
+  before the legitimate one — denial-of-service, not credential theft.
+  This, the button hold, and the QR code each solve a different
+  problem (which device a request belongs to, that a human is present
+  right now, and a convenient handover), so none of the three
+  substitutes for another.
 
 ## 5. What was simulated vs what needs real hardware
 
@@ -246,11 +277,11 @@ Changes needed:
 | 4 | **Fail fast and loud, in a punch-list UI**, not a per-device page | A running tally (done/failed/pending) so a handful of bad devices don't get lost among 190 good ones |
 | 5 | **Package as part of the BSP image**, not a manual install | `systemd/teton-provisioning.service` already never hardcodes per-unit values, so it ships unchanged in a Yocto recipe; gated by `ConditionPathExists=!/var/lib/teton-provisioning/provisioned` so only devices that genuinely need it ever expose the setup AP. Systemd side implemented and tested (`tests/test_systemd_unit.py`, `tests/test_build_deb_script.py`) |
 
-Items 6-11 (a fixed per-unit identity key for screenless devices, why
-a button isn't a simple PIN drop-in, factory reset's own lifecycle,
-production-hardening gaps, Wi-Fi password rotation, LED mode
-indication) aren't part of what the brief asks this writeup to cover,
-so they now live in `docs/DESIGN_DISCUSSION.md`.
+A fixed per-unit identity key for screenless devices, production-
+hardening gaps, Wi-Fi password rotation, and LED mode indication
+aren't part of what the brief asks this writeup to cover, so they live
+in `docs/FUTURE_WORK.md` instead — all genuinely unimplemented, with
+no hardware here to validate any of them against.
 
 **What would not need to change:** the two-layer credential protection
 (ECDH + AES-GCM over WPA2) holds regardless of fleet size, since it's
