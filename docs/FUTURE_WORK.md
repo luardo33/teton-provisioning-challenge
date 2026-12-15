@@ -97,7 +97,7 @@ Two failure shapes:
 - **A genuine password rotation** is harder: the device loses its only
   network path instantly, so nothing can push a new credential to it.
   Re-provisioning works but means a technician visiting every device —
-  the same five-hour problem section 6 item 1 describes for first
+  the same five-hour problem section 6 describes for first
   commissioning, now triggered by routine IT policy.
 
 Three answers, ranked by how much they change the current design:
@@ -106,7 +106,7 @@ Three answers, ranked by how much they change the current design:
 |---|---|---|
 | 1 | **Recommended for real deployment, not attempted here:** WPA2/3-Enterprise with 802.1X/RADIUS, each device its own credential (item 1's identity key fits naturally) | One device's rotation never touches the others — but a bigger architectural change than this project's current design |
 | 2 | **Within the current PSK model:** proactive push through Smith before the cut, using the fleet link section 6 item 3 proposes — IT gives Smith the new password ahead of time, Smith pushes it to each device over its still-working old connection (authenticated by the identity key), stored pending until IT cuts the old one | Turns "after everyone is broken" into "before anyone is" — but needs the fleet link to exist first |
-| 3 | **A narrower device-side fallback** for stragglers or no-Smith deployments: distinguish a sustained WPA auth failure (the same `psk mismatch` signal section 4 discusses, past a threshold) from a transient drop, and reopen a short, loudly-logged setup AP reusing the device's existing identity | Not implemented: needs a new state beyond `FAILED`, and care not to have 200 devices pop an AP on every radio hiccup (the same risk section 6 item 5 flags) |
+| 3 | **A narrower device-side fallback** for stragglers or no-Smith deployments: distinguish a sustained WPA auth failure (the same `psk mismatch` signal section 4 discusses, past a threshold) from a transient drop, and reopen a short, loudly-logged setup AP reusing the device's existing identity | Not implemented: needs a new state beyond `FAILED`, and care not to have 200 devices pop an AP on every radio hiccup (the same risk section 6 flags) |
 
 ## 5. Mode indication for a screenless device, not implemented
 

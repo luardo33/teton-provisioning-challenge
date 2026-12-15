@@ -18,9 +18,9 @@ Purge before reinstalling, not just `install`:
 
 - `/etc/teton-provisioning.env` is a dpkg conffile. Purge removes it
   completely; a plain reinstall keeps a hand-edited copy (e.g.
-  `TETON_BUTTON_DEVICE`, section 4).
+  `TETON_BUTTON_DEVICE`, section 6).
 - The provisioned marker survives a purge+reinstall. For a clean
-  "freshly provisioned" start, factory-reset (section 3) instead.
+  "freshly provisioned" start, factory-reset (section 5) instead.
 
 The systemd unit runs `device/button_listener.py`, not `device/app.py`,
 as the one always-on process; it calls into the same provisioning

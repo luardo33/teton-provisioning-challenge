@@ -244,13 +244,15 @@ stateDiagram-v2
   diagram starts once the setup AP is already open. Getting there (and
   tearing a provisioned device back down to unprovisioned) is handled
   by `device/button_listener.py`, an always-on watcher that runs
-  separately from `app.py` — needed because once a device is
-  provisioned, `teton-provisioning.service`'s own
-  `ConditionPathExists=!...provisioned` means the main service isn't
-  running at all, so there's no live process left to notice a button
-  press. It calls into `app.py`'s own functions in-process rather than
-  shelling out to `systemctl`, so there's only one running service, not
-  two coordinating over a signal. A 3-6s hold enters `AP_UP` (or
+  separately from `app.py`. `teton-provisioning.service` itself runs
+  `button_listener.py`, deliberately with no `ConditionPathExists`
+  gating it to unprovisioned devices only — an earlier version of the
+  unit had that gate, but then an already-provisioned device would
+  have no live process left to notice a 6+s factory-reset hold, the
+  only way back into setup mode (`tests/test_systemd_unit.py` asserts
+  the gate stays off). It calls into `app.py`'s own functions
+  in-process rather than shelling out to `systemctl`, so there's only
+  one running service, not two coordinating over a signal. A 3-6s hold enters `AP_UP` (or
   extends the window if one is already open), but only when the device
   isn't yet provisioned (`Orchestrator.open_ap()` checks
   `_is_provisioned()` first); a 6+s hold factory-resets and returns to
@@ -327,7 +329,7 @@ Changes needed:
 | 2 | **Batch the credential handoff**, not the Wi-Fi handoff | Configurator holds one facility's credentials (e.g. fetched once from Smith's fleet API) and pushes to many devices at once, reusing the same ECDH/AES-GCM protocol per device — only the fingerprint tap repeats (or is skipped over wired, per item 1) |
 | 3 | **A fleet-level audit trail** | At 200 devices, "did device #137 get provisioned, with what result" needs a log, not memory — the existing `/api/status` and structured logging would report back to Smith once online |
 | 4 | **Fail fast and loud, in a punch-list UI**, not a per-device page | A running tally (done/failed/pending) so a handful of bad devices don't get lost among 190 good ones |
-| 5 | **Package as part of the BSP image**, not a manual install | `systemd/teton-provisioning.service` already never hardcodes per-unit values, so it ships unchanged in a Yocto recipe; gated by `ConditionPathExists=!/var/lib/teton-provisioning/provisioned` so only devices that genuinely need it ever expose the setup AP. Systemd side implemented and tested (`tests/test_systemd_unit.py`, `tests/test_build_deb_script.py`) |
+| 5 | **Package as part of the BSP image**, not a manual install | `systemd/teton-provisioning.service` already never hardcodes per-unit values, so it ships unchanged in a Yocto recipe; it runs on every boot regardless of provisioned state (section 4), so a provisioned device can still be factory-reset by the button alone — no per-device setup needed beyond the install itself. Systemd side implemented and tested (`tests/test_systemd_unit.py`, `tests/test_build_deb_script.py`) |
 
 A fixed per-unit identity key for screenless devices, production-
 hardening gaps, Wi-Fi password rotation, and LED mode indication
