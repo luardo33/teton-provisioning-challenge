@@ -40,6 +40,10 @@ every available device has a live console.
   hold works the same on a screenless device. Only the fingerprint,
   which has to be read and compared by a human, needs a substitute for
   the missing screen, which is what the identity key above is for.
+- **Has to survive a factory reset.** Item 2's reset wipes the Wi-Fi
+  profile and app state, not this key — wiping the one thing that
+  proves "this is unit #137" would make the device unable to identify
+  itself again afterward, defeating the point.
 
 **Key storage is the trust boundary:**
 
@@ -47,14 +51,17 @@ every available device has a live console.
 |---|---|
 | Ephemeral, RAM-only (current session key) | Nothing at rest to steal — but can't be printed on a label |
 | Plain file on disk | Bring-up stopgap only, not a posture for a hospital |
-| Secure element (Microchip ATECC608A-class, discrete TPM 2.0, or an SoC with on-chip OTP-fused storage — several i.MX8-class parts have this) | Never exposes the private key — the real answer, not validated here |
+| Secure element, algorithm TBD by the part | Never exposes the private key — the real answer, not validated here. Needs picking the signature scheme to match the hardware, not the other way round: the commonly-cited ATECC608A is built around NIST P-256 ECDSA/ECDH, not Ed25519, so it would mean switching the scheme above to ECDSA/P-256, not just dropping it into a slot. A discrete TPM 2.0 or an SoC with on-chip OTP-fused key storage (several i.MX8-class parts have this) are the other candidates, each with its own supported-algorithm list to check first |
 
 ## 2. Factory reset: a fleet-authenticated alternative
 
 `scripts/factory_reset.sh` and `device/button_listener.py`'s 6+s hold
 (`docs/ARCHITECTURE.md` section 4) both need physical access to the
 device, which is fine today: section 3's threat model already treats
-physical access as a legitimate technician's access.
+physical access as a legitimate technician's access. Both wipe the
+Wi-Fi profile and app state only — not item 1's identity key, once
+that exists, which has to survive every reset or the device can never
+re-identify itself afterward.
 
 Once a fleet link to Smith's systems exists (section 6, item 3), a
 remote reset authenticated by that API becomes the real answer for an

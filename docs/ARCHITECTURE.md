@@ -217,14 +217,19 @@ stateDiagram-v2
   behind it. `_pick_preferred_device` selects the real keyboard by
   name, since a touchpad's auxiliary HID interface can falsely claim
   the same key code; `TETON_BUTTON_DEVICE` remains a manual override.
-- **Only one configurator at a time:**
+- **Only one configurator can reach the device at a time:**
   `NetworkManager.limit_ap_to_single_client()` writes a
-  `dhcp-lease-max=1` dnsmasq snippet before the AP comes up, so a
-  second phone can't get an IP while one is already connected;
+  `dhcp-lease-max=1` dnsmasq snippet before the AP comes up, so at most
+  one device can hold a usable IP on the setup AP at once. This is DHCP-
+  layer enforcement, not Wi-Fi-layer: a second phone can still associate
+  to the radio itself (hostapd/wpa_supplicant's job, not dnsmasq's, and
+  nothing here configures a station limit on that), but without a lease
+  it has no route to `/api/pair` or `/api/provision` either way.
   `clear_stale_dhcp_lease()` runs before every fresh AP to close a gap
   where a killed process left a stale lease blocking the next one.
-  Residual, accepted risk: a second phone connecting microseconds
-  before the legitimate one — denial-of-service, not credential theft.
+  Residual, accepted risk: a second phone associating and winning the
+  DHCP race microseconds before the legitimate one — denial-of-service,
+  not credential theft.
   This, the button hold, and the QR code each solve a different
   problem (which device a request belongs to, that a human is present
   right now, and a convenient handover), so none of the three
@@ -271,7 +276,7 @@ Changes needed:
 
 | # | Change | Why / how |
 |---|---|---|
-| 1 | **Pre-stage over wired, in parallel**, not door to door over Wi-Fi | One configurator has one Wi-Fi radio, so only one `Teton-Setup-xxx` at a time; wired removes that limit. Device-side: `network_manager.py`'s AP-mode calls never run, gets a DHCP lease over Ethernet instead; discovery via the staging laptop's own DHCP lease table or mDNS/Zeroconf (`_teton-provision._tcp` via `avahi`). Also simplifies section 3's trust model: a cable/switch port identifies the device by construction, so the fingerprint step could reasonably be dropped for wired bench staging |
+| 1 | **Pre-stage over wired, in parallel**, not door to door over Wi-Fi | One configurator has one Wi-Fi radio, so only one `Teton-Setup-xxx` at a time; wired removes that limit. Device-side: `network_manager.py`'s AP-mode calls never run, gets a DHCP lease over Ethernet instead; discovery via the staging laptop's own DHCP lease table or mDNS/Zeroconf (`_teton-provision._tcp` via `avahi`). Doesn't simplify section 3's trust model: a switch port only proves you're plugged into *some* device, not which cryptographic identity is on the other end, so the fingerprint check (or `docs/FUTURE_WORK.md` item 1's identity key, once it exists) still has to run per device, the same as over Wi-Fi |
 | 2 | **Batch the credential handoff**, not the Wi-Fi handoff | Configurator holds one facility's credentials (e.g. fetched once from Smith's fleet API) and pushes to many devices at once, reusing the same ECDH/AES-GCM protocol per device — only the fingerprint tap repeats (or is skipped over wired, per item 1) |
 | 3 | **A fleet-level audit trail** | At 200 devices, "did device #137 get provisioned, with what result" needs a log, not memory — the existing `/api/status` and structured logging would report back to Smith once online |
 | 4 | **Fail fast and loud, in a punch-list UI**, not a per-device page | A running tally (done/failed/pending) so a handful of bad devices don't get lost among 190 good ones |
