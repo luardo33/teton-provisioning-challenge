@@ -174,3 +174,53 @@ tool for this — NetworkManager's hotspot mode is a convenience wrapper
 meant for sharing a laptop's own internet connection, not a
 security-sensitive provisioning AP — so this is a sequencing decision,
 not a disagreement about the right design.
+
+## 7. A stolen or lost device: local self-wipe on missed check-in
+
+`network_manager.py` writes the facility's Wi-Fi password into a
+0600 NetworkManager keyfile (`establish_connection_profile()`), in
+plaintext inside that file. Root-only, but anyone with physical
+possession of the device and enough access to read the storage
+(pull the disk, boot it from a USB live image) can read it, the same
+way they could read any secret stored unencrypted at rest. The
+app-layer encryption in `device/crypto_utils.py` protects the
+credential in transit, during provisioning; it does nothing for a
+device holding that same credential at rest afterward.
+
+Item 2's fleet-authenticated reset doesn't cover this case, for the
+same reason it only works for an already-online device: Smith can
+only push a wipe command to a device that can still receive it. A
+stolen device is, by definition, usually one that has gone dark —
+pushing it anything is the one thing that doesn't work here.
+
+**The fix is the reverse of a push: a local, self-enforced timeout.**
+This is the same pattern most laptop and phone MDM products use for a
+lost or stolen device ("remote wipe" on a missed check-in is common
+industry practice, not a push command that depends on the thief's
+cooperation to go online):
+
+1. The device records the time of its last successful check-in with
+   Smith (needs section 6 item 3's fleet link to exist first, same
+   dependency item 2 has).
+2. If that check-in is overdue past a configured threshold, the
+   device erases its own stored Wi-Fi profile and app state on its
+   own initiative, with no command from Smith required, and falls
+   back to setup mode.
+3. To keep planned downtime (a facility's own maintenance window,
+   a device moved between rooms) from triggering this, a technician
+   flags the device as "maintenance, offline expected" from Smith
+   *before* it goes offline, while it can still receive that flag.
+   An offline device can't receive anything new, so this has to be
+   set in advance, not during the outage.
+
+**What this does not solve:** the device is still exposed for the
+whole threshold window between being stolen and the timeout firing —
+shortening that window to close the exposure faster means a flakier
+network connection anywhere in the fleet can trigger an unwanted
+self-wipe and an unnecessary re-provisioning visit. It also assumes
+the device's own clock can be trusted; a sufficiently capable
+attacker with physical access could try to tamper with it to stall
+the countdown, which would need to be checked against whatever RTC
+and secure-boot setup the real hardware ends up with. Not
+implemented, and not validated against real hardware, for the same
+reason as item 2.
